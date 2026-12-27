@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { changeKind, colorOf, exportDue, findPath, freeColor, generateRecurring, newerRecords, packRecords, pendingReminders, refundByDefault, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { changeKind, colorOf, exportDue, findPath, freeColor, generateRecurring, joinTwins, newerRecords, packRecords, pendingReminders, refundByDefault, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
@@ -78,6 +78,8 @@ export async function init() {
     await write((s) => rows.forEach((r) => s.put(r)));
     rows.forEach((r) => recs.set(r.id, r));
   }
+  // 前の版で2つ並んだ同じ名前のタグをまとめる
+  if (joinTwins(recs).length) await store([...recs.values()].filter((r) => r.kind === 'tag').slice(0, 1), true);
   navigator.storage?.persist?.().catch(() => {});
   channel?.addEventListener('message', async () => { await inOrder(async () => { await loadAll(); await migrate(); }); emit('data'); });
 }
@@ -130,13 +132,25 @@ export const put = (list) => inOrder(async () => {
   if (rows.length) await store(rows);
 });
 // 未保存の記録には、最後に保存したときの内容（base。新しく作った記録は null）を添える。保存する前に、何が変わるかを見せるため
-const withBase = (r) => { const o = recs.get(r.id), base = !o ? null : o.dirty ? o.base : { data: o.data, deleted: !!o.deleted }; return !r.dirty || base === undefined ? r : { ...r, base }; };
-async function store(list) {
-  const rows = list.map(withBase);
+const withBase = (r, o = recs.get(r.id)) => { const base = !o ? null : o.dirty ? o.base : { data: o.data, deleted: !!o.deleted }; return !r.dirty || base === undefined ? r : { ...r, base }; };
+// 同じ名前のタグが並んだら、同じ書き込みの中で1つにまとめる
+let joined = [];
+export const takeJoined = () => { const names = [...new Set(joined)]; joined = []; return names; };
+function withJoins(rows) {
+  if (!rows.some((r) => r.kind === 'tag')) return rows;
+  const after = new Map(recs), now = Date.now(); rows.forEach((r) => after.set(r.id, r));
+  const more = joinTwins(after).map((r) => { const o = after.get(r.id); return withBase({ ...r, deleted: false, dirty: 1, updatedAt: Math.max(now, (o.updatedAt || 0) + 1) }, o); });
+  joined.push(...more.filter((r) => r.data.twin).map((r) => r.data.name));
+  more.forEach((r) => after.set(r.id, r));
+  return [...new Set([...rows, ...more].map((r) => r.id))].map((id) => after.get(id));
+}
+async function store(list, quiet) {
+  const rows = withJoins(list.map((r) => withBase(r)));
   const since = rows.some((r) => r.dirty) && !(dirtyCount() && meta.dirtySince) ? Date.now() : meta.dirtySince;
   await write((s, m) => { rows.forEach((r) => s.put(r)); m.put(since, 'dirtySince'); });
   meta.dirtySince = since;
   rows.forEach((r) => recs.set(r.id, r));
+  if (quiet) return; // 最初の画面を出す前
   emit('data'); channel?.postMessage(1);
 }
 export const save = (kind, obj) => { const { id, ...data } = obj; return put([{ id: id || uid(), kind, data }]); };
@@ -146,7 +160,13 @@ export const setSetting = (k, value) => put([{ id: `setting-${k}`, kind: 'settin
 // ---------- カテゴリの統合・削除 ----------
 const tagRec = (id, data) => ({ id, kind: 'tag', data: { ...recs.get(id).data, ...data } });
 // 変更を保存し、元に戻すための関数を返す
-async function change(list) {
+async function change(raw) {
+  // タグを消すときは、そこにまとめてあったタグも一緒に消えることを書いておく（joinTwins を参照）
+  const twins = raw.some((r) => r.kind === 'tag') ? all('tag').filter((t) => t.twin) : [];
+  const some = raw.map((r) => { const took = r.deleted || (r.data?.into && !r.data.twin) ? twins.filter((t) => view().twinOf(t.id) === r.id).map((t) => t.id) : []; return took.length ? { ...r, data: { ...r.data, took } } : r; });
+  // 名前が重なってまとまるタグも、元に戻せるように含める
+  const after = new Map(recs); some.forEach((r) => after.set(r.id, r));
+  const list = [...new Map([...some, ...joinTwins(after)].map((r) => [r.id, r])).values()];
   const old = list.map(({ id, kind, data }) => { const r = recs.get(id); return r ? { id, kind, data: r.data, deleted: r.deleted } : { id, kind, data, deleted: true }; });
   await put(list);
   // 変更したあとに直した記録は、元に戻すときに巻き込まない

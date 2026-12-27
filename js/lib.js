@@ -107,6 +107,8 @@ export function upgrade(records) {
     return [{ ...r, data: { ...data, tags: [categoryId, (parent.get(genreId) ?? categoryId) === categoryId && genreId, subId, ...own].filter(Boolean), ...(off.length && { off }) } }];
   });
 }
+// 同じ名前とみなすための形。全角と半角、大文字と小文字、空白の違いは無視する
+export const nameKey = (s) => String(s ?? '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 // tags: タグのID → 中身。画面で使う形（大カテゴリの一覧と、記録ごとの大・中・小カテゴリ）を作る
 export function tagView(tags) {
   // 下の階層のタグほど詳しいので、いちばん下のタグだけで分類が決まる
@@ -125,6 +127,9 @@ export function tagView(tags) {
   const paths = new Map([...tags.keys()].map((id) => [id, place(id)])), nodes = new Map();
   for (const [id, path] of paths) if (path.at(-1) === id) nodes.set(id, { ...tags.get(id), id, path, kids: [] });
   for (const n of nodes.values()) if (n.path.length > 1) nodes.get(n.path.at(-2))?.kids.push(n);
+  // 1つにまとめた同じ名前のタグ（twin あり）は、残したほうのタグに読み替える
+  const twinOf = (id) => { for (let n = 0; n < 20 && tags.get(id)?.twin; n++) [id] = tags.get(id).into; return id; };
+  for (const n of nodes.values()) if (n.marks) n.marks = [...new Set(n.marks.map(twinOf))];
   const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
   for (const n of nodes.values()) n.kids.sort(byOrder);
   const brief = ({ id, name, marks }) => ({ id, name, ...(marks && { marks }) });
@@ -134,7 +139,7 @@ export function tagView(tags) {
   // 分類は1つの記録に1通りだけなので、集計で同じ金額を二重に数えることもない
   const classify = (list = []) => { const [categoryId = null, genreId = null, subId = null] = paths.get(deepest(list)) || []; return { categoryId, genreId, subId }; };
   // 消した個別のタグ（into あり）は親のタグとして数える
-  const groupOf = (id) => { for (let n = 0; n < 5; n++) { const t = tags.get(id); if (!t?.group) return null; if (!t.into) return id; [id] = t.into; } return null; };
+  const groupOf = (id) => { for (let n = 0; n < 20; n++) { const t = tags.get(id); if (!t?.group) return null; if (!t.into) return id; [id] = t.into; } return null; };
   const over = (id) => groupOf(tags.get(id)?.parent);
   const tops = [], under = new Map();
   for (const [id, t] of tags) if (t.group && !t.into) { const g = { ...t, id, parent: over(id) }; if (g.parent) under.set(g.parent, [...(under.get(g.parent) || []), g]); else tops.push(g); }
@@ -153,11 +158,49 @@ export function tagView(tags) {
     return left.get(id);
   };
   // 記録に付いている集計タグ。own は記録に直接付いた分、marks はカテゴリから付いた分も合わせたもの
-  const marksOf = (list = [], off = []) => {
+  const marksOf = (list = [], skip = []) => {
+    const off = [...new Set(skip.map(twinOf))];
     const own = uniq([...list, ...leftOf(deepest(list))]);
     return { own, off, marks: effective(Object.values(classify(list)).filter(Boolean), own, off) };
   };
-  return { cats, nodes, classify, groups, rawMarks, marksOn, effective, marksOf };
+  return { cats, nodes, classify, groups, rawMarks, marksOn, effective, marksOf, twinOf };
+}
+// 同じ親の下にある同じ名前のタグ（MacとiPhoneで別々に作ったものなど）を1つにまとめるための変更を返す。
+// 残すほうはIDだけで決めるので、どの端末でまとめても同じ結果になる。記録に付いたタグは書き換えず、into で読み替える
+export function joinTwins(recs) {
+  const live = [...recs.values()].filter((r) => r.kind === 'tag' && !r.deleted), tags = new Map(live.map((r) => [r.id, r.data])), changed = new Set(), set = (id, data) => { tags.set(id, data); changed.add(id); };
+  const rank = (id) => `${/^[km]\d/.test(id) ? 0 : 1}${id}`, first = tagView(new Map(tags)); // 用意した構成のタグを優先して残す
+  let view = tagView(tags);
+  // まとめたことを知らない端末で、残すはずのタグだけが消されていたら、まとめたほうを元のタグに戻す
+  for (const [id, t] of tags) {
+    const to = t.twin && recs.get(t.into[0]), gone = to && (to.deleted || (to.data.into && !to.data.twin));
+    if (gone && !to.data.took?.includes(id)) { const { into, twin, ...data } = t; set(id, data); }
+  }
+  if (changed.size) view = tagView(tags);
+  // 親をまとめると、その下にも同じ名前が並ぶことがあるので、なくなるまで繰り返す
+  for (let more = true; more;) {
+    more = false;
+    const same = new Map(), add = (type, parent, { id, name }) => { const k = JSON.stringify([type, parent || null, nameKey(name)]); same.set(k, [...(same.get(k) || []), id]); };
+    view.groups.forEach((g) => add('group', g.parent, g));
+    for (const n of view.nodes.values()) if (/^k\d|^(g-)?[\da-f]{8}-/.test(n.id)) add('cat', n.path.at(-2), n); // 以前の構成のカテゴリは対象にしない
+    for (const ids of same.values()) {
+      if (ids.length < 2) continue;
+      more = true;
+      const [keep, ...rest] = ids.sort((a, b) => (rank(a) < rank(b) ? -1 : 1)), all = ids.map((id) => tags.get(id)), marks = [...new Set(all.flatMap((t) => t.marks || []))];
+      const data = { ...tags.get(keep), ...(marks.length && { marks }) };
+      if (data.hidden && !all.every((t) => t.hidden)) data.hidden = false;
+      if (!sameData(data, tags.get(keep))) set(keep, data);
+      rest.forEach((id) => set(id, { ...tags.get(id), into: [keep], twin: true }));
+    }
+    if (more) view = tagView(tags);
+  }
+  if (!changed.size) return [];
+  // 1件だけ外してあった集計タグ（off）は、まとめる前に数えていた分が外れないように直す
+  const offs = [...recs.values()].filter((r) => !r.deleted && r.data.off?.some((x) => changed.has(x) || view.twinOf(x) !== x)).flatMap((r) => {
+    const had = new Set(first.marksOf(r.data.tags, r.data.off).marks.map(view.twinOf)), off = [...new Set(r.data.off.map(view.twinOf))].filter((x) => !had.has(x));
+    return sameData({ off }, { off: r.data.off }) ? [] : [{ id: r.id, kind: r.kind, data: { ...r.data, off } }];
+  });
+  return [...[...changed].map((id) => ({ id, kind: 'tag', data: tags.get(id) })), ...offs];
 }
 
 // ---------- 大カテゴリの色 ----------
@@ -179,9 +222,9 @@ const sameData = (a, b) => Object.keys({ ...a, ...b }).every((k) => JSON.stringi
 // base は最後に保存したときの内容。この仕組みより前の変更には base がないので、作った日時から追加か変更かを決める
 export function changeKind({ kind, data, deleted, base }, savedAt) {
   const gone = (d, del) => !!del || !!d.into;
-  if (base === undefined) return gone(data, deleted) ? 'del' : kind === 'tx' && (!savedAt || data.createdAt > savedAt) ? 'add' : 'edit';
+  if (base === undefined) return gone(data, deleted) ? (data.twin ? 'join' : 'del') : kind === 'tx' && (!savedAt || data.createdAt > savedAt) ? 'add' : 'edit';
   const had = !!base && !gone(base.data, base.deleted), has = !gone(data, deleted);
-  return has ? (!had ? 'add' : sameData(base.data, data) ? 'same' : 'edit') : had ? 'del' : 'same';
+  return has ? (!had ? 'add' : sameData(base.data, data) ? 'same' : 'edit') : had ? (data.twin && !deleted ? 'join' : 'del') : 'same';
 }
 
 // ---------- 繰り返し ----------

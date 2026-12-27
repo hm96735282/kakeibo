@@ -377,7 +377,7 @@ function tidyPaste(list) {
 }
 
 // ---------- 保存していない変更 ----------
-const HOW = { add: '追加', edit: '変更', del: '削除' };
+const HOW = { add: '追加', edit: '変更', del: '削除', join: '統合' };
 function changeGroups() {
   // 設定は最初に選んだときも「変更」と呼ぶ
   const all = S.changes().map((x) => (x.kind === 'setting' && x.how === 'add' ? { ...x, how: 'edit' } : x)), kindOf = (x) => (x.kind === 'tag' ? (x.now.group ? 'mark' : 'cat') : x.kind);
@@ -585,14 +585,14 @@ const toForm = (kind, o) => ({ place: '', item: '', memo: '', ...o, kind, expr: 
 function checkKids(f, label) {
   const list = f.genres.map((g) => ({ ...g, name: g.name.trim() }));
   if (list.some((g) => !g.name && f.old?.has(g.id))) { toast(`${label}の名前を入力してください。消すときは「移動・削除」をお使いください`); return null; }
-  const named = list.filter((g) => g.name), names = named.map((g) => g.name), same = names.find((x, i) => names.indexOf(x) !== i);
+  const named = list.filter((g) => g.name), names = named.map((g) => g.name), keys = names.map(L.nameKey), same = names.find((x, i) => keys.indexOf(keys[i]) !== i);
   if (same) { toast(`${label}「${same}」が2つあります`); return null; }
   return named;
 }
 async function saveGroupForm(f) {
   const name = f.name.replace(/[;#＃>＞]/g, '').trim();
   if (!name) { toast('名前を入力してください'); return false; }
-  if (S.groups().some((g) => g.id !== f.id && g.name === name)) { toast(`「${name}」はすでにあります`); return false; }
+  if (S.groups().some((g) => g.id !== f.id && L.nameKey(g.name) === L.nameKey(name))) { toast(`「${name}」はすでにあります`); return false; }
   await S.saveGroup({ id: f.id, name, parent: f.parent || null, hidden: f.hidden, cats: f.cats });
   return true;
 }
@@ -600,7 +600,7 @@ async function saveMid(f) {
   const name = f.name.trim(), cat = S.catMap().get(f.catId), subs = checkKids(f, '小カテゴリ');
   if (!subs) return false;
   if (!name) { toast('名前を入力してください'); return false; }
-  if (cat.genres.some((g) => g.id !== f.id && g.name === name)) { toast(`「${name}」はすでにあります。1つにするときは「移動・削除」をお使いください`); return false; }
+  if (cat.genres.some((g) => g.id !== f.id && L.nameKey(g.name) === L.nameKey(name))) { toast(`「${name}」はすでにあります。1つにするときは「移動・削除」をお使いください`); return false; }
   await S.save('category', { ...cat, genres: cat.genres.map((g) => (g.id === f.id ? { ...g, name, subs } : g)) });
   return true;
 }
@@ -609,7 +609,7 @@ const openMid = (id) => { const n = S.node(id); openSheet({ kind: 'mid', id, cat
 async function saveCat(f) {
   const name = f.name.trim();
   if (!name) { toast('名前を入力してください'); return false; }
-  if (S.categories().some((c) => c.id !== f.id && c.name === name)) { toast(`「${name}」はすでにあります。1つにするときは「統合・削除」をお使いください`); return false; }
+  if (S.categories().some((c) => c.id !== f.id && L.nameKey(c.name) === L.nameKey(name))) { toast(`「${name}」はすでにあります。1つにするときは「統合・削除」をお使いください`); return false; }
   const list = checkKids(f, '中カテゴリ');
   if (!list) return false;
   const { kind, old, ...o } = f;
@@ -886,7 +886,7 @@ main.addEventListener('change', async (e) => {
       const r = S.readPack(text);
       if (!r.changed) { toast('新しい内容はありません。すでにそろっています'); return; }
       confirmSheet('読み込みますか？', `${when(r.createdAt)} に${r.from === 'mac' ? 'Mac' : 'iPhone'}で作られたファイルです。記録${r.tx}件と、設定${r.changed - r.tx}件を取り込みます。`, '読み込む', async () => {
-        await S.applyPack(r.rows); await S.runRecurring(); ui.period = curPeriod(); render(); toast('読み込みました');
+        await S.applyPack(r.rows); await S.runRecurring(); ui.period = curPeriod(); render(); toast(joinedText() || '読み込みました');
       });
     }
     if (k === 'rollback' && el.files[0]) {
@@ -933,6 +933,8 @@ S.subscribe((what) => {
   if (what === 'status' && $('#banner')) $('#banner').outerHTML = banner();
 });
 // 期限が来ていたら書き出す。iPhoneでは自動で書き出せないので、画面上のお知らせ(banner)に任せる
+// 同じ名前のタグをまとめたときの知らせ
+const joinedText = () => { const names = S.takeJoined(); return names.length ? `2つあった「${names.slice(0, 3).join('」「')}」${names.length > 3 ? 'など' : ''}を、それぞれ1つにまとめました` : ''; };
 async function autoExport() {
   await S.settled();
   if (!S.autoDue() || sheet.open || typing() || document.visibilityState !== 'visible') return;
@@ -949,8 +951,10 @@ setInterval(refresh, 60000);
   try {
     await S.init();
     ui.period = curPeriod(); ui.year = L.yearOf(ui.period, firstMonth());
+    const joined = joinedText();
     render();
     await S.runRecurring();
+    if (joined) toast(joined);
     setTimeout(autoExport, 1500);
   } catch (e) { console.error(e); main.innerHTML = h`<p class="empty">開けませんでした。インターネットにつながっているか、プライベートブラウズになっていないかを確認して、読み込み直してください。</p>`; }
   if ('serviceWorker' in navigator) {
