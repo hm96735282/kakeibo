@@ -131,8 +131,6 @@ async function store(rows) {
 export const save = (kind, obj) => { const { id, ...data } = obj; return put([{ id: id || uid(), kind, data }]); };
 export const remove = (ids) => put(ids.filter((i) => recs.has(i)).map((i) => ({ ...recs.get(i), updatedAt: undefined, deleted: true })));
 export const restoreDeleted = (ids) => put(ids.map((i) => ({ ...recs.get(i), updatedAt: undefined, deleted: false })));
-// 支出の記録だけをすべて消す。カテゴリ・集計タグ・繰り返しは残す。消したことは受け渡し先にも伝わる。元に戻す関数を返す
-export const clearTxs = () => change([...recs.values()].filter((r) => r.kind === 'tx' && !r.deleted).map(({ id, kind, data }) => ({ id, kind, data, deleted: true })));
 export const setSetting = (k, value) => put([{ id: `setting-${k}`, kind: 'setting', data: { value } }]);
 // ---------- カテゴリの統合・削除 ----------
 const tagRec = (id, data) => ({ id, kind: 'tag', data: { ...recs.get(id).data, ...data } });
