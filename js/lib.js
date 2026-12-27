@@ -373,6 +373,37 @@ export function sameContent(records, txs) {
   return records.filter(({ data }) => { const k = key(data), n = left.get(k); if (n) left.set(k, n - 1); return !!n; }).length;
 }
 
+// ---------- 途中で切れた文字を補う ----------
+// Zaimの一覧で「…」と省略されたお店・品目・メモを、別に読み取った全文に直す。ファイルの形: { app: 'kakeibo-fill', version: 1, rows: [{ id, field, from, to }] }
+const FILL = ['place', 'item', 'memo'], flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const uncut = (s) => flat(s).match(/^(.+?)\s*(?:…|⋯|\.{3})$/)?.[1];
+export function readFill(text) {
+  const no = () => { throw new Error('補うファイルではないか、内容が正しくありません。何も変えていません。'); };
+  let j; try { j = JSON.parse(text); } catch { no(); }
+  if (j?.app !== 'kakeibo-fill' || !Array.isArray(j.rows)) no();
+  if (j.version !== 1) throw new Error('新しい形の補うファイルです。家計簿を開き直して、最新の画面にしてから読み込んでください。');
+  const seen = new Set();
+  for (const r of j.rows) {
+    const key = JSON.stringify([r?.id, r?.field]);
+    // 続きの文字だけが増えていることも確かめる
+    if (!r || !['id', 'from', 'to'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !FILL.includes(r.field) || !uncut(r.from) || !flat(r.to).startsWith(uncut(r.from)) || seen.has(key)) no();
+    seen.add(key);
+  }
+  return j.rows;
+}
+// get(ID) → 今ある記録の内容。なければ null。今の値が切れた文字のままの欄だけを直し、ほかの欄はそのまま返す
+export function fillChanges(rows, get) {
+  const next = new Map(), res = { fix: 0, done: 0, edited: 0, missing: 0 };
+  for (const { id, field, from, to } of rows) {
+    const data = next.get(id) || get(id);
+    if (!data) res.missing++;
+    else if (flat(data[field]) === flat(to)) res.done++;
+    else if (flat(data[field]) !== flat(from)) res.edited++;
+    else { res.fix++; next.set(id, { ...data, [field]: to.trim() }); }
+  }
+  return { ...res, list: [...next].map(([id, data]) => ({ id, kind: 'tx', data })) };
+}
+
 // ---------- Claudeで過去の記録を整理する ----------
 // 送るのは「お店・品目・今のカテゴリ」だけ。金額・日付・メモは入れない。同じ組み合わせは1行にまとめる。
 // serial は一覧ごとに変わる文字。番号の頭に付け、前の一覧への返答を取り違えないようにする

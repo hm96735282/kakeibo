@@ -142,7 +142,8 @@ const views = {
     for (const t of S.txs()) if (t.importId) batches.set(t.importId, (batches.get(t.importId) || 0) + 1);
     return h`${head('CSV', 'settings')}${S.needsSwitch() ? h`<p class="note">新しい構成に合わせて書き直したCSVは、先に<a href="#/switch">新しいカテゴリの構成で始める</a>と読み込めます。</p>` : ''}<section class="card"><h2>読み込む</h2><p class="sub" style="margin:6px 0 12px">このアプリで書き出したCSVか、Zaimのファイル出力を選んでください。カテゴリと集計タグは、今あるものと名前で対応づけます。今の構成にない名前の行は読み込まず、一覧でお知らせします。取り込むのは支出だけです。同じ行は二重に取り込みません。いまの記録は${n.toLocaleString()}件です。</p><label class="btn pri">ファイルを選ぶ<input type="file" accept=".csv,text/csv,text/plain" data-i="csv" hidden></label></section>
       ${batches.size ? h`<section class="card"><h2>読み込みの取り消し</h2><div class="rows" style="margin-top:8px">${[...batches].map(([id, n]) => h`<div class="row"><span class="mid">${n}件の読み込み</span><button class="btn sm danger" data-a="undo-import" data-id="${id}">取り消す</button></div>`)}</div></section>` : ''}
-      <section class="card"><h2>書き出す</h2><p class="sub" style="margin:6px 0 12px">すべての記録（${n}件）をCSVにします。ExcelやNumbersで開けます。</p><button class="btn" data-a="export">CSVを書き出す</button></section>`;
+      <section class="card"><h2>書き出す</h2><p class="sub" style="margin:6px 0 12px">すべての記録（${n}件）をCSVにします。ExcelやNumbersで開けます。</p><button class="btn" data-a="export">CSVを書き出す</button></section>
+      <section class="card"><h2>途中で切れた文字を補う</h2><p class="sub" style="margin:6px 0 12px">Zaimから取り込んだときに「…」で切れたお店・品目・メモを、全文に直します。「家計簿-補う文字」のファイルを選んでください。カテゴリ、集計タグ、金額、日付は変わりません。</p><label class="btn">補うファイルを選ぶ<input type="file" accept=".json,application/json" data-i="fill" hidden></label></section>`;
   },
   transfer() {
     const total = `いまの記録は${S.txs().length.toLocaleString()}件です。${S.dirtyCount() ? 'まだ保存していない変更があります（消した記録や、カテゴリの変更も含みます）。' : ''}`, sub = (t) => h`<p class="sub" style="margin:6px 0 12px">${t}</p>`;
@@ -338,6 +339,8 @@ function drawSheet() {
   $('.sh-body', sheet).scrollTop = top;
 }
 const shell = (title, body, foot, submit = '保存') => h`<div class="sh-head"><button data-a="close">閉じる</button><h2>${title}</h2>${submit ? h`<button data-a="submit">${submit}</button>` : h`<span></span>`}</div><div class="sh-body">${body}</div>${foot || ''}`;
+// 長いメモや改行のあるメモは、全体が見える欄にする
+const memoInput = (v) => (v.length > 30 || v.includes('\n') ? h`<textarea data-f="memo" rows="${Math.min(8, v.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 20)), 0))}" autocomplete="off">${v}</textarea>` : h`<input data-f="memo" value="${v}" placeholder="任意" autocomplete="off">`);
 const field = (label, inner) => h`<label class="field"><span>${label}</span>${inner}</label>`;
 function amountBox(f) {
   return h`<div class="amount ${f.pad ? 'on' : ''}"><span>¥</span><input data-f="expr" data-amount value="${f.expr}" placeholder="0" aria-label="金額" autocomplete="off" ${touch ? raw('readonly inputmode="none"') : raw('inputmode="decimal" autofocus')}></div><p class="amount-calc sub num" id="calc">${calcText(f)}</p>`;
@@ -411,7 +414,7 @@ const kidRows = (f, level) => h`<h2 style="margin:18px 0 4px">${LEVEL[level]}</h
 const sheets = {
   tx(f) {
     return shell(f.id ? '記録を編集' : '入力', h`${amountBox(f)}${field('日付', h`<input type="date" data-f="date" value="${f.date}" required>`)}${common(f)}
-      ${field('メモ', h`<input data-f="memo" value="${f.memo}" placeholder="任意" autocomplete="off">`)}
+      ${field('メモ', memoInput(f.memo))}
       <div class="field marks"><span>払い戻し</span><div class="chips" role="group" aria-label="払い戻し">${Object.entries(REFUND).map(([v, l]) => h`<button data-a="refund" data-v="${v}" aria-pressed="${String(f.refund === v)}">${l}</button>`)}</div></div>
       ${field('集計', h`<span style="display:flex;align-items:center;gap:10px"><input type="checkbox" data-f="excluded" ${f.excluded && 'checked'}>集計に含めない</span>`)}`,
     f.pad ? padKeys() : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="del-tx">削除</button><button class="btn" data-a="dup-tx">複製</button>` : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`);
@@ -740,6 +743,12 @@ sheet.addEventListener('change', (e) => {
 main.addEventListener('input', (e) => { if (e.target.dataset.i === 'q') { ui.q = e.target.value; ui.limit = 300; $('#hist').innerHTML = histBody(); }
   if (e.target.dataset.i === 'td-q') { ui.tidy.q = e.target.value; ui.tidy.max = 100; drawTidyRows(); }
   if (e.target.dataset.i === 'td-paste') { ui.tidy.paste = e.target.value; } });
+// 切れた文字を補う前に、直す件数と直さない件数を見せる
+function previewFill(text) {
+  const rows = L.readFill(text), count = (r) => h`<div class="rows">${[['直す', r.fix], ['すでに全文', r.done], ['変更済みのため直さない', r.edited], ['記録がない', r.missing]].map(([l, n]) => h`<div class="row"><span class="mid"><span class="t">${l}</span></span><span class="amt num">${n.toLocaleString()}件</span></div>`)}</div>`;
+  const r = S.planFill(rows);
+  confirmSheet(r.fix ? `${r.fix.toLocaleString()}件の文字を全文に直しますか？` : '直すところはありません', count(r), r.fix ? '直す' : '', async () => { const now = S.planFill(rows); await S.put(now.list); render(); toast(`${now.fix.toLocaleString()}件を全文に直しました`); });
+}
 // CSVを読み込む前に、件数・合計・今の構成にない名前を見せる
 function previewCSV(text) {
   const r = L.importCSV(text, { cats: S.catMap(), exists: S.live, uid: S.uid, groups: S.groups() });
@@ -776,12 +785,13 @@ main.addEventListener('change', async (e) => {
         await S.put(r.list); ui.period = curPeriod(); render(); toast('戻しました');
       });
     }
+    if (k === 'fill' && el.files[0]) { const text = await el.files[0].text(); el.value = ''; previewFill(text); }
     if (k === 'csv' && el.files[0]) {
       const buf = await el.files[0].arrayBuffer(); let text;
       try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('shift_jis').decode(buf); }
       el.value = ''; previewCSV(text);
     }
-  } catch (err) { toast(err.message); el.value = ['csv', 'pack', 'rollback'].includes(k) ? '' : el.value; }
+  } catch (err) { toast(err.message); el.value = ['csv', 'fill', 'pack', 'rollback'].includes(k) ? '' : el.value; }
 });
 
 // グラフの吹き出し

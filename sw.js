@@ -1,6 +1,6 @@
 // オフラインでも開けるように、画面のファイルを端末に保存する。
-// 958b0734f17d と ["./", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "js/app.js", "js/charts.js", "js/html.js", "js/lib.js", "js/store.js", "manifest.webmanifest", "seed.json", "style.css"] は build.py が埋め込むので、ファイルを変えると自動で更新される。
-const CACHE = 'kakeibo-958b0734f17d';
+// 5577a0480e2b と ["./", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "js/app.js", "js/charts.js", "js/html.js", "js/lib.js", "js/store.js", "manifest.webmanifest", "seed.json", "style.css"] は build.py が埋め込むので、ファイルを変えると自動で更新される。
+const CACHE = 'kakeibo-5577a0480e2b';
 const FILES = ["./", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "js/app.js", "js/charts.js", "js/html.js", "js/lib.js", "js/store.js", "manifest.webmanifest", "seed.json", "style.css"];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)

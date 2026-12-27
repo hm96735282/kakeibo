@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { exportDue, findPath, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, templateAdditions, templateChanges, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { exportDue, fillChanges, findPath, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, templateAdditions, templateChanges, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
@@ -131,6 +131,8 @@ async function store(rows) {
 export const save = (kind, obj) => { const { id, ...data } = obj; return put([{ id: id || uid(), kind, data }]); };
 export const remove = (ids) => put(ids.filter((i) => recs.has(i)).map((i) => ({ ...recs.get(i), updatedAt: undefined, deleted: true })));
 export const restoreDeleted = (ids) => put(ids.map((i) => ({ ...recs.get(i), updatedAt: undefined, deleted: false })));
+// 途中で切れた文字を補う変更。確認してから put に渡す
+export const planFill = (rows) => fillChanges(rows, (id) => { const r = recs.get(id); return r?.kind === 'tx' && !r.deleted ? r.data : null; });
 export const setSetting = (k, value) => put([{ id: `setting-${k}`, kind: 'setting', data: { value } }]);
 // ---------- カテゴリの統合・削除 ----------
 const tagRec = (id, data) => ({ id, kind: 'tag', data: { ...recs.get(id).data, ...data } });
