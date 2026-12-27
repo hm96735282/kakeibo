@@ -4,7 +4,7 @@ import { exportDue, generateRecurring, newerRecords, packRecords, rollbackChange
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
 export const isMac = !/iPhone|iPad|iPod|Android/.test(ua) && !(/Mac/.test(ua) && navigator.maxTouchPoints > 1);
-// Dockやホーム画面から開いているか。Safariの画面とは記録が別々になる
+// ホーム画面のアイコンから開いているか。Safariの画面とは記録が別々になる
 export const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 export const uid = () => crypto.randomUUID();
 const recs = new Map();
