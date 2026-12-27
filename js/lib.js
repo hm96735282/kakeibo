@@ -1,4 +1,4 @@
-// 画面に依存しない計算処理（日付・金額・集計・繰り返し・CSV）
+// 画面に依存しない計算処理（日付・金額・集計・繰り返し）
 
 // ---------- 日付（'YYYY-MM-DD' の文字列で扱う） ----------
 const pad = (n) => String(n).padStart(2, '0');
@@ -227,42 +227,11 @@ export function rollbackChanges(then, current) {
     ...[...current.values()].filter((r) => !ids.has(r.id) && !r.deleted).map((r) => item(r, true))];
 }
 
-// ---------- CSV ----------
-export function parseCSV(text) {
-  const rows = [];
-  let row = [], cell = '', q = false;
-  text = text.replace(/^\uFEFF/, '');
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (q) {
-      if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c;
-    } else if (c === '"') q = true;
-    else if (c === ',') { row.push(cell); cell = ''; }
-    else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++;
-      row.push(cell); cell = ''; rows.push(row); row = [];
-    } else cell += c;
-  }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  return rows.filter((r) => r.some((x) => x.trim()));
-}
-export const HEADER = ['日付', 'カテゴリ', 'カテゴリの内訳', '小カテゴリ', '品目', 'メモ', 'お店', '通貨', '支出', '集計の設定', '集計タグ', '払い戻し', 'ID'];
 // 集計タグの表示名。個別のタグが付いていれば「車 › 1号車」のように親とまとめ、親だけの分は省く
 export const markLabels = (groups, sep = ' › ') => {
   const by = new Map(groups.map((g) => [g.id, g]));
   return (marks) => marks.map((x) => by.get(x)).filter((g) => g && !marks.some((x) => by.get(x)?.parent === g.id)).map((g) => (by.has(g.parent) ? `${by.get(g.parent).name}${sep}${g.name}` : g.name));
 };
-export const csvLine = (r) => r.map((x) => { const v = String(x ?? ''); return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }).join(',');
-export function exportCSV(tx, cats, groups = []) {
-  const label = markLabels(groups, ' > ');
-  const lines = [HEADER.join(',')];
-  for (const t of [...tx].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
-    const c = cats.get(t.categoryId), g = c?.genres?.find((x) => x.id === t.genreId), u = g?.subs?.find((x) => x.id === t.subId);
-    lines.push(csvLine([t.date, c?.name || '-', g?.name || '-', u?.name || '-', t.item, t.memo, t.place, 'JPY', t.amount,
-      t.excluded ? '集計に含めない' : '常に集計に含める', label(t.marks || []).join('; '), { wait: 'あり', done: '済み' }[t.refund] || '-', t.id]));
-  }
-  return '\uFEFF' + lines.join('\r\n') + '\r\n';
-}
 // 用意した構成にあとから足したカテゴリと集計タグのうち、この端末にまだないもの。
 // 本人が消したものは記録（deleted）が残っているので戻さない。同じ場所に同じ名前のものを自分で作ってあれば足さない
 export function templateAdditions(template, recs) {
@@ -271,139 +240,6 @@ export function templateAdditions(template, recs) {
   const taken = new Set(tags.map((r) => JSON.stringify([!!r.data.group, r.data.parent || null, r.data.name])));
   return template.filter((r) => !recs.has(r.id) && !taken.has(JSON.stringify([!!r.data.group, r.data.parent || null, r.data.name])));
 }
-// 用意した構成に入れ替える変更を作る。記録・繰り返し・今のカテゴリと集計タグは削除にする（受け渡し先にも伝わる）
-// 車1台ずつのように自分で作った個別の集計タグは、同じ名前の親がある場合だけ、その下に残す
-export function templateChanges(template, now) {
-  const ids = new Set(template.map((r) => r.id)), live = [...now].filter((r) => !r.deleted), tags = new Map(live.filter((r) => r.kind === 'tag').map((r) => [r.id, r.data]));
-  const groups = template.filter((r) => r.data.group), kept = [];
-  const gone = live.filter((r) => ['tx', 'recurring', 'tag'].includes(r.kind) && !ids.has(r.id)).map((r) => {
-    const top = r.data.group && !r.data.into && groups.find((g) => !g.data.parent && g.data.name === tags.get(r.data.parent)?.name);
-    if (!top || groups.some((g) => g.data.name === r.data.name)) return { ...r, updatedAt: undefined, deleted: true };
-    kept.push(r.data.name);
-    return { id: r.id, kind: 'tag', data: { ...r.data, parent: top.id, order: 100 + (r.data.order ?? 0) } };
-  });
-  return { list: [...template, ...gone], kept };
-}
-export function hash(s) {
-  let a = 0xdeadbeef, b = 0x41c6ce57;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677);
-  }
-  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
-  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-  return (b >>> 0).toString(16).padStart(8, '0') + (a >>> 0).toString(16).padStart(8, '0');
-}
-// CSVを取り込み用のレコードに変換する。同じ行は同じIDになるので、二重に取り込まれない。
-// カテゴリと集計タグは、今あるものと名前で対応づける。ない名前の行は取り込まず、unknown に名前ごとにまとめて返す。
-// 親がある個別の集計タグ（「車 > 1号車」など）は make に作り方を入れ、画面で作ってから読み直せるようにする
-// CSVを1行ずつ読む。支出でない行は ignored、読めない行は skip に理由が入る
-export function readCSV(text) {
-  const rows = parseCSV(text), head = (rows.shift() || []).map((h) => h.replace(/^\uFEFF/, '').trim()), col = (n) => head.indexOf(n), seen = new Map();
-  if (col('日付') < 0 || col('支出') < 0) throw new Error('「日付」と「支出」の列が見つかりません。ZaimのCSV、またはこのアプリで書き出したCSVを選んでください。');
-  return { head, rows: rows.map((r, i) => {
-    const v = (n) => { const x = col(n) < 0 ? '' : (r[col(n)] ?? '').trim(); return x === '-' ? '' : x; };
-    const num = (n) => Number(v(n).replace(/[,¥円]/g, '') || 0), line = i + 2, no = (why) => ({ r, v, line, skip: `${line}行目: ${why}` });
-    const date = v('日付').replace(/\//g, '-').replace(/-(\d)(?=-|$)/g, '-0$1').slice(0, 10);
-    if (!isDate(date)) return no('日付を読み取れません');
-    const method = v('方法') || (num('振替') ? 'transfer' : num('収入') ? 'income' : 'payment');
-    if (['income', 'transfer', 'balance'].includes(method)) return { r, v, line, ignored: true };
-    if (method !== 'payment') return no(`方法「${method}」には対応していません`);
-    const amount = num('支出');
-    if (!/\d/.test(v('支出')) || !Number.isFinite(amount)) return no('金額を読み取れません');
-    // 0円も記録として残す。ただし別の列に金額があるときは、誤って0円にしないように飛ばす
-    if (!amount && ['支出', '収入', '振替', '残高調整'].some((n) => num(n))) return no('「方法」と金額の列が合いません');
-    let id = v('ID');
-    if (!id) {
-      const h = hash(r.map((x) => x.trim()).join('\u0001')), n = seen.get(h) || 0;
-      seen.set(h, n + 1);
-      id = `csv-${h}-${n}`;
-    }
-    return { r, v, line, date, amount: Math.round(amount), id };
-  }) };
-}
-export function importCSV(text, { cats, exists, uid, groups = [] }) {
-  const { rows } = readCSV(text);
-  const out = [], unknown = new Map(), importId = uid();
-  const res = { records: out, all: 0, allTotal: 0, added: 0, duplicated: 0, ignored: 0, skipped: [], unknown: [], unknownRows: 0, blank: 0, partial: 0, total: 0, from: '', to: '', importId };
-  const find = (kids, name) => (kids || []).find((x) => plain(x.name) === plain(name)), over = new Map(groups.map((g) => [g.id, g.parent]));
-  // 見つからない名前があれば null
-  const findCat = (names) => {
-    const c = find([...cats.values()], names[0]), g = names[1] && find(c?.genres, names[1]), u = names[2] && find(g?.subs, names[2]);
-    if (!c || (names[1] && !g) || (names[2] && !u)) return null;
-    return [c, g, u].filter(Boolean);
-  };
-  const findTag = (text) => {
-    const [name, kid] = text.split(/[>＞›]/).map((x) => x.trim());
-    const top = find(kid ? groups.filter((g) => !g.parent) : groups, name);
-    return kid ? find(groups.filter((g) => top && g.parent === top.id), kid) : top;
-  };
-  rows.forEach(({ v, line, date, amount, id, skip, ignored }, i) => {
-    if (skip) { res.skipped.push(skip); return; }
-    if (ignored) { res.ignored++; return; }
-    res.all++; res.allTotal += amount;
-    if (exists(id)) { res.duplicated++; return; }
-    const names = [v('カテゴリ'), v('カテゴリの内訳'), v('小カテゴリ')], path = names.some(Boolean) ? findCat(names) : [];
-    const marks = v('集計タグ').split(/[;；]/).map((x) => x.trim()).filter(Boolean).map((name) => ({ name, tag: findTag(name) }));
-    const upOf = (n) => { const [a, b] = n.split(/[>＞›]/).map((x) => x.trim()), top = b && find(groups.filter((g) => !g.parent), a); return top ? { parent: top.id, name: b } : null; };
-    const bad = [...(path ? [] : [['カテゴリ', names.map((x) => x || '（空）').join(' > ').replace(/( > （空）)+$/, '')]]), ...marks.filter((m) => !m.tag).map((m) => ['集計タグ', m.name, upOf(m.name)])];
-    if (bad.length) {
-      res.unknownRows++;
-      for (const [type, name, make] of bad) { const k = `${type}\u0001${name}`, x = unknown.get(k) || { type, name, count: 0, line, ...(make && { make }) }; x.count++; unknown.set(k, x); }
-      return;
-    }
-    const [c, g, u] = path;
-    if (!c) res.blank++; else if ((u ? [] : g ? g.subs : c.genres)?.length) res.partial++;
-    // カテゴリから自動で付く集計タグは、記録には直接付けない
-    const auto = new Set(path.flatMap((x) => x.marks || []).flatMap((x) => [x, over.get(x)]));
-    res.total += amount; if (!res.from || date < res.from) res.from = date; if (date > res.to) res.to = date;
-    out.push({ id, kind: 'tx', data: {
-      type: 'payment', date, amount, categoryId: c?.id || null, genreId: g?.id || null, subId: u?.id || null, own: [...new Set(marks.map((m) => m.tag.id))].filter((x) => !auto.has(x)),
-      item: v('品目'), memo: v('メモ'), place: v('お店'), excluded: v('集計の設定').includes('含めない'), ...({ あり: { refund: 'wait' }, 済み: { refund: 'done' } }[v('払い戻し')]), importId, createdAt: Date.now() - i } });
-    res.added++;
-  });
-  res.unknown = [...unknown.values()].sort((a, b) => b.count - a.count);
-  return res;
-}
-
-// 読み込む記録のうち、IDは違うのに、今ある記録と内容がすべて同じものの件数。別のCSVから同じ記録を二重に入れるのに気付けるようにする
-export function sameContent(records, txs) {
-  const key = (t) => JSON.stringify([t.date, t.amount, cell(t.place), cell(t.item), cell(t.memo)]), left = new Map();
-  for (const t of txs) left.set(key(t), (left.get(key(t)) || 0) + 1);
-  return records.filter(({ data }) => { const k = key(data), n = left.get(k); if (n) left.set(k, n - 1); return !!n; }).length;
-}
-
-// ---------- 途中で切れた文字を補う ----------
-// Zaimの一覧で「…」と省略されたお店・品目・メモを、別に読み取った全文に直す。ファイルの形: { app: 'kakeibo-fill', version: 1, rows: [{ id, field, from, to }] }
-const FILL = ['place', 'item', 'memo'], flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
-const uncut = (s) => flat(s).match(/^(.+?)\s*(?:…|⋯|\.{3})$/)?.[1];
-export function readFill(text) {
-  const no = () => { throw new Error('補うファイルではないか、内容が正しくありません。何も変えていません。'); };
-  let j; try { j = JSON.parse(text); } catch { no(); }
-  if (j?.app !== 'kakeibo-fill' || !Array.isArray(j.rows)) no();
-  if (j.version !== 1) throw new Error('新しい形の補うファイルです。家計簿を開き直して、最新の画面にしてから読み込んでください。');
-  const seen = new Set();
-  for (const r of j.rows) {
-    const key = JSON.stringify([r?.id, r?.field]);
-    // 続きの文字だけが増えていることも確かめる
-    if (!r || !['id', 'from', 'to'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !FILL.includes(r.field) || !uncut(r.from) || !flat(r.to).startsWith(uncut(r.from)) || seen.has(key)) no();
-    seen.add(key);
-  }
-  return j.rows;
-}
-// get(ID) → 今ある記録の内容。なければ null。今の値が切れた文字のままの欄だけを直し、ほかの欄はそのまま返す
-export function fillChanges(rows, get) {
-  const next = new Map(), res = { fix: 0, done: 0, edited: 0, missing: 0 };
-  for (const { id, field, from, to } of rows) {
-    const data = next.get(id) || get(id);
-    if (!data) res.missing++;
-    else if (flat(data[field]) === flat(to)) res.done++;
-    else if (flat(data[field]) !== flat(from)) res.edited++;
-    else { res.fix++; next.set(id, { ...data, [field]: to.trim() }); }
-  }
-  return { ...res, list: [...next].map(([id, data]) => ({ id, kind: 'tx', data })) };
-}
-
 // ---------- Claudeで過去の記録を整理する ----------
 // 送るのは「お店・品目・今のカテゴリ」だけ。金額・日付・メモは入れない。同じ組み合わせは1行にまとめる。
 // serial は一覧ごとに変わる文字。番号の頭に付け、前の一覧への返答を取り違えないようにする

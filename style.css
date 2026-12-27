@@ -211,5 +211,4 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .field.marks .chips.subs{margin-bottom:12px}
 .row small.refund{color:var(--accent)}
 .row small.refund.done{color:var(--ink2)}
-.row .s.wrap{white-space:normal}
 .btn:disabled{opacity:.45;cursor:not-allowed}
