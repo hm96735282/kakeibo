@@ -151,7 +151,6 @@ dialog[open]{display:flex;flex-direction:column}
 .d-label{font-size:11px;fill:var(--ink2);text-anchor:middle}.d-value{font-size:17px;font-weight:700;fill:var(--ink);text-anchor:middle}
 .chart{display:block;width:100%;height:auto;overflow:visible}
 .grid{stroke:var(--line);stroke-width:1}.tick{font-size:12px;fill:var(--ink2);font-variant-numeric:tabular-nums}
-.f-payment{fill:var(--c2)}
 .hitbox{fill:transparent}.hit:hover .hitbox{fill:var(--sunken);opacity:.6}
 .legend{display:flex;gap:16px;font-size:.82rem;color:var(--ink2);margin-bottom:8px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
@@ -179,7 +178,7 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
   #nav a[aria-current]{background:var(--accent-soft)}
   #main{padding:26px 32px 60px}
   .grid2{grid-template-columns:1fr 1fr;align-items:start}
-  .filters{grid-template-columns:2fr 1fr 1fr}
+  .filters{grid-template-columns:2fr 1fr 1fr}.filters.one{grid-template-columns:minmax(0,340px)}
   dialog{width:520px;height:auto;max-height:92vh;margin:auto;border-radius:18px}
   .cal button{min-height:74px;font-size:.78rem}
   #toast{bottom:28px}
@@ -218,3 +217,16 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .chg .row{align-items:flex-start}.chg .diff{display:block;font-size:.85rem;overflow-wrap:anywhere;margin-top:2px}.chg .diff b{font-weight:400;color:var(--ink2);margin-right:4px}
 .chg del,.chg ins{white-space:pre-line}.chg del{color:var(--ink2)}.chg ins{text-decoration:none;font-weight:600}.chg .sw{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;background:var(--c)}
 .sh-foot.col{flex-direction:column}.sh-foot.col .btn{flex:none}
+/* 全期間の一覧 */
+.all-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}.all-top .sub{margin:0 4px!important}
+.all-top select{flex:none;height:44px;border-radius:11px;border:1px solid var(--line);background:var(--surface);padding:0 10px;font-size:16px}
+.mon{scroll-margin-top:0}.mon h2{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:baseline;gap:12px;background:var(--bg);padding:calc(env(safe-area-inset-top) + 8px) 4px 8px}
+.mon h2 small{font-weight:600;font-size:.85rem;color:var(--ink2)}.mon .card{padding:4px 0;margin-bottom:8px}
+.slim{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:4px 14px;text-align:left;font-size:.92rem}
+.slim+.slim{border-top:1px solid var(--line)}
+.slim .d{flex:none;width:2.6em;text-align:right;color:var(--ink2);font-size:.82rem}
+.slim .e{flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font-size:.9rem;background:color-mix(in srgb,var(--c) 18%,var(--surface))}
+.slim .x{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.slim .x small{margin-left:8px;color:var(--ink2)}
+.slim .amt{flex:none;font-weight:600;text-align:right}.slim .amt small{display:block;font-weight:400;font-size:.72rem;color:var(--ink2)}.slim .amt small.wait{color:var(--accent)}
+@media(hover:hover){.slim:hover{background:var(--bg)}}
+@media(min-width:820px){.slim{min-height:36px}}
