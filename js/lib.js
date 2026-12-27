@@ -75,6 +75,9 @@ export function groupSum(tx, type, keyFn) {
   }
   return [...m.values()].sort((a, b) => b.sum - a.sum);
 }
+// 割合の基準。値引きなどで合計がマイナスの項目は除き、残りを100%とする
+export const positiveSum = (groups) => groups.reduce((s, g) => s + Math.max(0, g.sum), 0);
+export const percent = (sum, base) => (base > 0 ? (sum / base) * 100 : 0);
 // 口座に対する増減
 export function delta(t, accId) {
   let d = 0;
@@ -236,8 +239,10 @@ export function importCSV(text, { cats, accs, exists, uid }) {
     const type = { payment: 'payment', income: 'income', transfer: 'transfer', balance: 'adjust' }[method];
     if (!type) { res.skipped.push(`${line}行目: 方法「${method}」には対応していません`); return; }
     if (type === 'adjust' && !v('ID')) { res.skipped.push(`${line}行目: Zaimの残高調整は取り込みません（口座画面の「残高を合わせる」をお使いください）`); return; }
-    const amount = num({ payment: '支出', income: '収入', transfer: '振替', adjust: '残高調整' }[type]);
-    if (!Number.isFinite(amount) || (!amount && type !== 'adjust')) { res.skipped.push(`${line}行目: 金額が0円か、読み取れません`); return; }
+    const AMOUNT = { payment: '支出', income: '収入', transfer: '振替', adjust: '残高調整' }, amount = num(AMOUNT[type]);
+    if (!/\d/.test(v(AMOUNT[type])) || !Number.isFinite(amount)) { res.skipped.push(`${line}行目: 金額を読み取れません`); return; }
+    // 0円も記録として残す。ただし別の列に金額があるときは、誤って0円にしないように飛ばす
+    if (!amount && Object.values(AMOUNT).some((n) => num(n))) { res.skipped.push(`${line}行目: 「方法」と金額の列が合いません`); return; }
     let id = v('ID');
     if (!id) {
       const h = hash(r.map((x) => x.trim()).join('\u0001')), n = seen.get(h) || 0;
