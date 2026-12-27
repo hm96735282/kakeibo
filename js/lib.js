@@ -16,13 +16,12 @@ export const addMonths = (ym, n) => {
   return `${Math.floor(i / 12)}-${pad((i % 12) + 1)}`;
 };
 // 月の開始日が25日なら、12/25〜1/24 を「12月」とする
-export const periodOf = (date, startDay = 1) => (Number(date.slice(8)) >= startDay ? date.slice(0, 7) : addMonths(date.slice(0, 7), -1));
-export const periodRange = (ym, startDay = 1) => ({
-  start: `${ym}-${pad(startDay)}`, end: addDays(`${addMonths(ym, 1)}-${pad(startDay)}`, -1),
-});
-export const yearRange = (y, startDay = 1) => ({
-  start: periodRange(`${y}-01`, startDay).start, end: periodRange(`${y}-12`, startDay).end,
-});
+export const periodOf = (date) => date.slice(0, 7);
+export const periodRange = (ym) => ({ start: `${ym}-01`, end: addDays(`${addMonths(ym, 1)}-01`, -1) });
+// 年の区切り。first は年の最初の月（暦年は1、年度は4）。2027年3月は、年度では2026年度に入る
+export const yearOf = (ym, first = 1) => Number(addMonths(ym, 1 - first).slice(0, 4));
+export const yearMonths = (y, first = 1) => Array.from({ length: 12 }, (_, i) => addMonths(`${y}-${pad(first)}`, i));
+export const yearRange = (y, first = 1) => ({ start: `${y}-${pad(first)}-01`, end: periodRange(addMonths(`${y}-${pad(first)}`, 11)).end });
 
 // ---------- 金額 ----------
 export const yen = (n) => `${n < 0 ? '−' : ''}¥${Math.abs(n).toLocaleString('ja-JP')}`;
@@ -58,16 +57,11 @@ export function calc(expr) {
 
 // ---------- 集計 ----------
 export const inRange = (tx, r) => tx.filter((t) => t.date >= r.start && t.date <= r.end);
-const counted = (t) => !t.excluded && (t.type === 'payment' || t.type === 'income');
-export function totals(tx) {
-  let payment = 0, income = 0;
-  for (const t of tx) if (counted(t)) { if (t.type === 'payment') payment += t.amount; else income += t.amount; }
-  return { payment, income, net: income - payment };
-}
-export function groupSum(tx, type, keyFn) {
+export const spent = (tx) => tx.reduce((s, t) => (t.excluded ? s : s + t.amount), 0);
+export function groupSum(tx, keyFn) {
   const m = new Map();
   for (const t of tx) {
-    if (!counted(t) || t.type !== type) continue;
+    if (t.excluded) continue;
     const k = keyFn(t) ?? '';
     const g = m.get(k) || { key: k, sum: 0, count: 0 };
     g.sum += t.amount; g.count++;
@@ -87,16 +81,24 @@ export const percent = (sum, base) => (base > 0 ? (sum / base) * 100 : 0);
 
 // 以前の形（大カテゴリの中に小カテゴリを入れ、記録が categoryId・genreId を持つ）を、タグの形にする。
 // 更新時刻はそのまま引き継ぐので、どの端末で変換しても同じ結果になる
-export const isOldForm = (r) => r.kind === 'category' || ((r.kind === 'tx' || r.kind === 'recurring') && ('categoryId' in r.data || 'genreId' in r.data));
-export function toTags(records) {
+const isOldForm = (r) => r.kind === 'category' || ((r.kind === 'tx' || r.kind === 'recurring') && ('categoryId' in r.data || 'genreId' in r.data));
+// 収入・口座・予算と、月の開始日の設定は使わないので、以前のデータやファイルに入っていても読み飛ばす
+export function upgrade(records) {
+  const isIncome = (r) => (r.kind === 'category' || r.kind === 'tag') && r.data.type === 'income';
+  const income = new Set(records.filter(isIncome).map((r) => r.id));
+  const unused = (r) => r.id === 'setting-startDay' || r.kind === 'account' || r.kind === 'budget' || isIncome(r) || (r.kind === 'tag' && income.has(r.data.parent))
+    || ((r.kind === 'tx' || r.kind === 'recurring') && r.data.type && r.data.type !== 'payment');
+  const parent = new Map(records.filter((r) => r.kind === 'category').flatMap((r) => (r.data.genres || []).map((g) => [g.id, r.id])));
   return records.flatMap((r) => {
+    if (unused(r)) return [];
+    if ('fromAccountId' in r.data || 'toAccountId' in r.data) { const { fromAccountId, toAccountId, ...data } = r.data; r = { ...r, data }; }
     if (!isOldForm(r)) return [r];
     if (r.kind === 'category') {
       const { genres = [], ...data } = r.data;
       return [{ ...r, kind: 'tag', data: { ...data, parent: null } }, ...genres.map((g, order) => ({ ...r, id: g.id, kind: 'tag', data: { name: g.name, parent: r.id, order } }))];
     }
     const { categoryId, genreId, ...data } = r.data;
-    return [{ ...r, data: { ...data, tags: [categoryId, genreId].filter(Boolean) } }];
+    return [{ ...r, data: { ...data, tags: [categoryId, (parent.get(genreId) ?? categoryId) === categoryId && genreId].filter(Boolean) } }];
   });
 }
 // tags: タグのID → 中身。画面で使う形（大カテゴリの一覧と、記録ごとの大・小カテゴリ）を作る
@@ -113,10 +115,14 @@ export function tagView(tags) {
   for (const [id, t] of tags) if (live(id)) { if (t.parent) parents.set(id, parentOf(id)); else if (t.type) cats.set(id, { ...t, id, genres: [] }); }
   for (const [id, p] of parents) cats.get(p)?.genres.push({ id, name: tags.get(id).name, order: tags.get(id).order });
   for (const c of cats.values()) c.genres = c.genres.sort(byOrder).map(({ id, name }) => ({ id, name }));
-  // 大カテゴリは1つの記録に1つだけなので、集計で同じ金額を二重に数えることはない
-  const classify = (list = []) => {
-    const ids = list.flatMap((x) => expand(x)), categoryId = ids.find((x) => cats.has(x)) ?? ids.map((x) => parents.get(x)).find(Boolean) ?? null;
-    return { categoryId, genreId: ids.find((x) => parents.has(x) && parents.get(x) === categoryId) ?? null };
+  const isSub = (id) => !!tags.get(id)?.parent;
+  // 小カテゴリの今の親を必ず優先する。小カテゴリを別の大カテゴリに移したあと、記録に前の大カテゴリのタグが残っていても食い違わない。
+  // 大カテゴリは1つの記録に1つだけに決まるので、集計で同じ金額を二重に数えることもない
+  const classify = (list = [], seen = new Set()) => {
+    const sub = list.find(isSub), top = sub ? tags.get(sub).parent : list.find((x) => tags.has(x)), id = sub ?? top, into = tags.get(id)?.into;
+    if (into && !seen.has(id)) return classify(sub ? [...into, top] : into, seen.add(id));
+    if (sub && parents.has(sub) && cats.has(parents.get(sub))) return { categoryId: parents.get(sub), genreId: sub };
+    return { categoryId: cats.has(top) ? top : null, genreId: null };
   };
   return { cats: [...cats.values()].sort(byOrder), classify };
 }
@@ -168,7 +174,7 @@ export function unpackRecords(text) {
   const ok = (r) => r && typeof r.id === 'string' && r.id && r.id.length <= 200 && KINDS.includes(r.kind) && r.data && typeof r.data === 'object' && !Array.isArray(r.data)
     && Number.isSafeInteger(r.updatedAt) && r.updatedAt >= 0;
   if (!j.records.every(ok)) throw new Error('ファイルの内容が壊れています。もう一度送ってください');
-  return { ...j, records: toTags(j.records) };
+  return { ...j, records: upgrade(j.records) };
 }
 // 同じ記録は更新時刻が新しい方を残す。何度読み込んでも、どの順でも結果は同じ
 export const newerRecords = (incoming, current) => incoming.filter((r) => { const c = current.get(r.id); return !c || r.updatedAt > c.updatedAt; });
@@ -207,15 +213,13 @@ export function parseCSV(text) {
   if (cell || row.length) { row.push(cell); rows.push(row); }
   return rows.filter((r) => r.some((x) => x.trim()));
 }
-export const HEADER = ['日付', '方法', 'カテゴリ', 'カテゴリの内訳', '支払元', '入金先', '品目', 'メモ', 'お店', '通貨', '収入', '支出', '振替', '残高調整', '通貨変換前の金額', '集計の設定', 'ID'];
-export function exportCSV(tx, cats, accs) {
+export const HEADER = ['日付', 'カテゴリ', 'カテゴリの内訳', '品目', 'メモ', 'お店', '通貨', '支出', '集計の設定', 'ID'];
+export function exportCSV(tx, cats) {
   const esc = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const lines = [HEADER.join(',')];
   for (const t of [...tx].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
     const c = cats.get(t.categoryId), g = c?.genres?.find((x) => x.id === t.genreId);
-    const amt = (type) => (t.type === type ? t.amount : 0);
-    lines.push([t.date, t.type, c?.name || '-', g?.name || '-', accs.get(t.fromAccountId)?.name || '-', accs.get(t.toAccountId)?.name || '-',
-      t.item, t.memo, t.place, 'JPY', amt('income'), amt('payment'), 0, 0, '',
+    lines.push([t.date, c?.name || '-', g?.name || '-', t.item, t.memo, t.place, 'JPY', t.amount,
       t.excluded ? '集計に含めない' : '常に集計に含める', t.id].map((v) => esc(String(v ?? ''))).join(','));
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
@@ -234,16 +238,16 @@ export function hash(s) {
 export function importCSV(text, { cats, exists, uid }) {
   const rows = parseCSV(text), head = (rows.shift() || []).map((h) => h.trim());
   const col = (n) => head.indexOf(n);
-  if (col('日付') < 0 || (col('支出') < 0 && col('収入') < 0)) throw new Error('「日付」と「支出」または「収入」の列が見つかりません。ZaimのCSV、またはこのアプリで書き出したCSVを選んでください。');
+  if (col('日付') < 0 || col('支出') < 0) throw new Error('「日付」と「支出」の列が見つかりません。ZaimのCSV、またはこのアプリで書き出したCSVを選んでください。');
   const out = [], catRecs = new Map(), importId = uid();
-  const res = { records: out, added: 0, duplicated: 0, skipped: [], importId };
+  const res = { records: out, added: 0, duplicated: 0, ignored: 0, skipped: [], importId };
   const C = [...cats.values()].map((c) => ({ ...c, genres: [...(c.genres || [])] }));
-  const findCat = (type, name, genre) => {
+  const findCat = (name, genre) => {
     if (!name) return {};
-    let c = C.find((x) => x.type === type && x.name === name);
+    let c = C.find((x) => x.name === name);
     if (!c) {
-      const n = C.filter((x) => x.type === type).length;
-      c = { id: `cat-${uid()}`, type, name, icon: '🏷️', color: (n % 8) + 1, order: n, genres: [] };
+      const n = C.length;
+      c = { id: `cat-${uid()}`, type: 'payment', name, icon: '🏷️', color: (n % 8) + 1, order: n, genres: [] };
       C.push(c); catRecs.set(c.id, c);
     }
     let g = genre && c.genres.find((x) => x.name === genre);
@@ -258,11 +262,10 @@ export function importCSV(text, { cats, exists, uid }) {
     const date = v('日付').replace(/\//g, '-').replace(/-(\d)(?=-|$)/g, '-0$1').slice(0, 10);
     if (!isDate(date)) { res.skipped.push(`${line}行目: 日付を読み取れません`); return; }
     const method = v('方法') || (num('振替') ? 'transfer' : num('収入') ? 'income' : 'payment');
-    if (method === 'transfer' || method === 'balance') { res.skipped.push(`${line}行目: 振替と残高調整は取り込みません`); return; }
-    const type = ['payment', 'income'].includes(method) && method;
-    if (!type) { res.skipped.push(`${line}行目: 方法「${method}」には対応していません`); return; }
-    const AMOUNT = { payment: '支出', income: '収入' }, amount = num(AMOUNT[type]);
-    if (!/\d/.test(v(AMOUNT[type])) || !Number.isFinite(amount)) { res.skipped.push(`${line}行目: 金額を読み取れません`); return; }
+    if (['income', 'transfer', 'balance'].includes(method)) { res.ignored++; return; }
+    if (method !== 'payment') { res.skipped.push(`${line}行目: 方法「${method}」には対応していません`); return; }
+    const amount = num('支出');
+    if (!/\d/.test(v('支出')) || !Number.isFinite(amount)) { res.skipped.push(`${line}行目: 金額を読み取れません`); return; }
     // 0円も記録として残す。ただし別の列に金額があるときは、誤って0円にしないように飛ばす
     if (!amount && ['支出', '収入', '振替', '残高調整'].some((n) => num(n))) { res.skipped.push(`${line}行目: 「方法」と金額の列が合いません`); return; }
     let id = v('ID');
@@ -273,7 +276,7 @@ export function importCSV(text, { cats, exists, uid }) {
     }
     if (exists(id)) { res.duplicated++; return; }
     out.push({ id, kind: 'tx', data: {
-      type, date, amount: Math.round(amount), ...findCat(type, v('カテゴリ'), v('カテゴリの内訳')),
+      type: 'payment', date, amount: Math.round(amount), ...findCat(v('カテゴリ'), v('カテゴリの内訳')),
       item: v('品目'), memo: v('メモ'), place: v('お店'), excluded: v('集計の設定').includes('含めない'), importId, createdAt: Date.now() - i } });
     res.added++;
   });

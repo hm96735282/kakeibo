@@ -39,21 +39,21 @@ function frame(W, H, L, B, T, max, min = 0) {
   return { y, ticks };
 }
 
-// 収入・支出の月別の縦棒
+// 支出の月別の縦棒
 export function columns(data) {
   const W = width(), H = 240, L = 52, B = 26, T = 12;
-  const max = niceMax(Math.max(...data.flatMap((d) => [d.income, d.payment]), 0));
+  const max = niceMax(Math.max(...data.map((d) => d.payment), 0));
   const { y, ticks } = frame(W, H, L, B, T, max);
-  const bw = (W - L) / data.length, w = Math.min(16, bw / 2 - (narrow() ? 3 : 5));
+  const bw = (W - L) / data.length, w = Math.min(28, bw - (narrow() ? 8 : 16));
   const bar = (x, v, cls) => {
     if (v <= 0) return '';
     const top = y(v), rr = Math.min(4, y(0) - top);
     return h`<path class="${cls}" d="M${x} ${y(0)}V${top + rr}q0 ${-rr} ${rr} ${-rr}h${w - 2 * rr}q${rr} 0 ${rr} ${rr}V${y(0)}Z"/>`;
   };
-  return h`<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="月別の収入と支出">${ticks}${data.map((d, i) => {
+  return h`<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="月別の支出">${ticks}${data.map((d, i) => {
     const x = L + i * bw, c = x + bw / 2;
     return h`<g class="hit" data-tip="${d.tip}"><rect x="${x}" y="${T}" width="${bw}" height="${H - T - B}" class="hitbox"/>
-      ${bar(c - w - 1, d.income, 'f-income')}${bar(c + 1, d.payment, 'f-payment')}
+      ${bar(c - w / 2, d.payment, 'f-payment')}
       <text x="${c}" y="${H - 8}" class="tick" text-anchor="middle">${showLabel(i, data.length) && d.label}</text></g>`;
   })}</svg>`;
 }

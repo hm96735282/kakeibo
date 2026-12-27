@@ -2,7 +2,7 @@
   color-scheme:light;
   --bg:#f3f5f4; --surface:#fff; --sunken:#eaeeec; --line:#dfe5e2;
   --ink:#17201d; --ink2:#5b6863; --accent:#17695a; --on-accent:#fff; --accent-soft:#dcece7;
-  --danger:#c0322f; --warn:#9a5b00; --income:#1c64b8;
+  --danger:#c0322f; --warn:#9a5b00; --sat:#1c64b8;
   --c1:#257de0; --c2:#f47230; --c3:#00b894; --c4:#f2a600; --c5:#ee7fac; --c6:#008a17; --c7:#6a4ce2; --c8:#ec4647; --c0:#a9b2ae;
   --r:14px;
 }
@@ -10,7 +10,7 @@
   color-scheme:dark;
   --bg:#111413; --surface:#1b1f1e; --sunken:#272d2b; --line:#303735;
   --ink:#edf1ef; --ink2:#a0aca7; --accent:#63c6ae; --on-accent:#08241d; --accent-soft:#1f3b34;
-  --danger:#ff8a84; --warn:#f0b04a; --income:#7db8f7;
+  --danger:#ff8a84; --warn:#f0b04a; --sat:#7db8f7;
   --c1:#338ced; --c2:#e76624; --c3:#00a888; --c4:#d28e05; --c5:#e24d8b; --c6:#0aac23; --c7:#9887ef; --c8:#eb6263; --c0:#6b7571;
 }}
 *{box-sizing:border-box}
@@ -25,7 +25,7 @@ p{margin:0}
 a{color:var(--accent)}
 .num{font-variant-numeric:tabular-nums}
 .sub{color:var(--ink2);font-size:.85rem}
-.income{color:var(--income)} .neg{color:var(--danger)}
+.neg{color:var(--danger)}
 svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
 /* 骨組み */
@@ -137,7 +137,7 @@ dialog[open]{display:flex;flex-direction:column}
 .cal button[aria-pressed=true]{background:var(--accent-soft)}
 .cal .num{white-space:nowrap;letter-spacing:-.02em}
 @media(max-width:819px){.cal button{padding:4px 1px}.cal button b{padding-left:3px}}
-.cal .sun{color:var(--danger)} .cal .sat{color:var(--income)}
+.cal .sun{color:var(--danger)} .cal .sat{color:var(--sat)}
 
 /* グラフ */
 .donut{display:block;width:min(240px,70%);margin:0 auto 10px}
@@ -148,7 +148,7 @@ dialog[open]{display:flex;flex-direction:column}
 .d-label{font-size:11px;fill:var(--ink2);text-anchor:middle}.d-value{font-size:17px;font-weight:700;fill:var(--ink);text-anchor:middle}
 .chart{display:block;width:100%;height:auto;overflow:visible}
 .grid{stroke:var(--line);stroke-width:1}.tick{font-size:12px;fill:var(--ink2);font-variant-numeric:tabular-nums}
-.f-income{fill:var(--c1)}.f-payment{fill:var(--c2)}
+.f-payment{fill:var(--c2)}
 .hitbox{fill:transparent}.hit:hover .hitbox{fill:var(--sunken);opacity:.6}
 .legend{display:flex;gap:16px;font-size:.82rem;color:var(--ink2);margin-bottom:8px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
@@ -190,3 +190,11 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .g-row button{flex:none}
 .g-row .mv{width:36px;height:40px;border-radius:10px;background:var(--sunken);font-weight:700}
 .g-row .mv:disabled{opacity:.3}
+.pick-bar{padding:10px 0 4px}
+.pick .ck{flex:none;width:22px;height:22px;border-radius:7px;border:2px solid var(--ink2);display:grid;place-items:center}
+.pick[aria-checked=true] .ck{background:var(--accent);border-color:var(--accent)}
+.pick[aria-checked=true] .ck::after{content:"";width:6px;height:11px;border:solid var(--surface);border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
+.pick .to{display:block;color:var(--accent);font-size:.85rem;font-weight:600}
+.pick-to{position:sticky;bottom:0;margin:12px -4px 0;padding:12px;border-radius:14px;background:var(--surface);border:1px solid var(--line);box-shadow:0 -4px 18px rgb(0 0 0/.14)}
+.pick-to>div{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
+.pick-to select{flex:1;min-width:0;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:0 8px;font-size:16px}

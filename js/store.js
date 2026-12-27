@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { exportDue, generateRecurring, isOldForm, newerRecords, packRecords, rollbackChanges, tagView, today, toTags, unpackRecords } from './lib.js';
+import { exportDue, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, today, upgrade, unpackRecords } from './lib.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
@@ -47,14 +47,18 @@ async function loadAll() {
   recs.clear(); rs.forEach((r) => recs.set(r.id, r));
   ks.forEach((k, i) => { meta[k] = vs[i]; });
 }
-// 以前の形の記録をタグの形に直す。控えの保存と書き換えを1回の書き込みで行うので、途中で閉じても元のまま残る
-const BACKUP = 'beforeTags';
+// 以前の形の記録をタグの形に直し、使わなくなった収入・口座・予算を消す。控えの保存と書き換えを1回の書き込みで行うので、途中で閉じても元のまま残る
+const BACKUP = 'backup';
 async function migrate() {
-  const old = [...recs.values()].filter(isOldForm);
-  if (!old.length) return;
-  const rows = toTags(old), backup = meta[BACKUP] || { time: Date.now(), records: [...recs.values()] };
-  await write((s, m) => { rows.forEach((r) => s.put(r)); if (!meta[BACKUP]) m.put(backup, BACKUP); });
+  const now = [...recs.values()], next = upgrade(now);
+  // 変わらなかった記録は upgrade が同じものを返すので、変わった分だけを書く
+  const before = new Set(now), rows = next.filter((r) => !before.has(r)), keep = new Set(next.map((r) => r.id)), gone = now.filter((r) => !keep.has(r.id));
+  if (!rows.length && !gone.length) return;
+  // 控えは、この形にする直前の1回だけ取る（古い画面が開いたままで、あとから古い形の記録が増えたときには取り直さない）
+  const backup = meta[BACKUP] || { time: Date.now(), records: now };
+  await write((s, m) => { rows.forEach((r) => s.put(r)); gone.forEach((r) => s.delete(r.id)); m.put(backup, BACKUP); m.delete('beforeTags'); });
   meta[BACKUP] = backup;
+  gone.forEach((r) => recs.delete(r.id));
   rows.forEach((r) => recs.set(r.id, r));
 }
 export const backupTime = () => meta[BACKUP]?.time;
@@ -66,7 +70,7 @@ export async function init() {
   if (!recs.size) {
     // どの端末も同じIDの初期カテゴリから始める。更新時刻を最古にして、直した内容が必ず優先されるようにする
     const seed = await (await fetch('seed.json')).json();
-    const rows = toTags(seed.map((r) => ({ ...r, updatedAt: 1, deleted: false, dirty: 0 })));
+    const rows = upgrade(seed.map((r) => ({ ...r, updatedAt: 1, deleted: false, dirty: 0 })));
     await write((s) => rows.forEach((r) => s.put(r)));
     rows.forEach((r) => recs.set(r.id, r));
   }
@@ -86,18 +90,14 @@ export const live = (id) => recs.has(id) && !recs.get(id).deleted;
 // ---------- 読み出し ----------
 const all = (kind) => [...recs.values()].filter((r) => r.kind === kind && !r.deleted).map((r) => ({ ...r.data, id: r.id }));
 const memo = (k, fn) => (cache[k] ??= fn());
-// 口座の機能があったころの振替・残高調整は、消さずに残すが画面には出さない
-const usable = (t) => t.type === 'payment' || t.type === 'income';
 // 記録に付いたタグから、大カテゴリ（categoryId）と小カテゴリ（genreId）を求める
 const view = () => memo('view', () => tagView(new Map(all('tag').map(({ id, ...t }) => [id, t]))));
 const sorted = (t) => ({ ...t, ...view().classify(t.tags) });
-export const txs = () => memo('tx', () => all('tx').filter(usable).map(sorted).sort((a, b) =>
+export const txs = () => memo('tx', () => all('tx').map(sorted).sort((a, b) =>
   (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.createdAt || 0) - (a.createdAt || 0))));
 export const categories = () => memo('cat', () => view().cats);
-export const recurring = () => memo('rec', () => all('recurring').filter(usable).map(sorted));
+export const recurring = () => memo('rec', () => all('recurring').map(sorted));
 export const catMap = () => memo('catm', () => new Map(categories().map((c) => [c.id, c])));
-// 口座の画面はない。以前の記録をCSVに書き出すときの名前にだけ使う
-export const accMap = () => memo('accm', () => new Map(all('account').map((a) => [a.id, a])));
 export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r && !r.deleted ? r.data.value : d; };
 
 // ---------- 書き込み ----------
@@ -105,7 +105,7 @@ const same = (a, b) => !!b && !!a.deleted === !!b.deleted && Object.keys({ ...a.
 export const put = (list) => inOrder(async () => {
   const now = Date.now();
   // カテゴリは画面の形（大カテゴリの中に小カテゴリ）で受け取り、変わったタグだけを書く
-  const rows = list.flatMap((r) => (r.kind === 'category' ? toTags([r]).filter((x) => !same(x, recs.get(x.id))) : toTags([r]))).map((r) => ({
+  const rows = list.flatMap((r) => (r.kind === 'category' ? upgrade([r]).filter((x) => !same(x, recs.get(x.id))) : upgrade([r]))).map((r) => ({
     id: r.id, kind: r.kind, data: r.data, deleted: !!r.deleted, dirty: 1,
     updatedAt: r.updatedAt ?? Math.max(now, (recs.get(r.id)?.updatedAt || 0) + 1),
   }));
@@ -130,19 +130,28 @@ async function change(list) {
   await put(list);
   return () => put(old);
 }
-// 小カテゴリを削除する。記録は同じ大カテゴリの toGenre（null なら小カテゴリなし）になる
-export const removeGenre = (genreId, toGenre) => change([tagRec(genreId, { into: toGenre ? [toGenre] : [] })]);
+// 記録ごとに移し先を選んだものだけは、記録のタグを付け替える。picks: 記録のID → [大カテゴリ, 小カテゴリ]
+const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map(([id, tags]) => ({ id, kind: 'tx', data: { ...recs.get(id).data, tags: tags.filter(Boolean) } }));
+const nextOrder = (cat) => (recs.get(cat.genres.at(-1)?.id)?.data.order ?? -1) + 1;
+// 小カテゴリを移動・削除する。toGenre が undefined なら名前のまま toCat へ移し（同じ名前があればまとめる）、
+// そうでなければ toCat の小カテゴリ toGenre（null なら小カテゴリなし）にまとめて削除する
+export function moveGenre(genreId, toCat, toGenre, picks) {
+  const to = catMap().get(toCat), dup = to.genres.find((x) => x.id !== genreId && x.name === recs.get(genreId).data.name);
+  if (toGenre === undefined && !dup) return change([tagRec(genreId, { parent: toCat, order: nextOrder(to) }), ...retag(picks)]);
+  const dest = toGenre === undefined ? dup.id : toGenre;
+  return change([tagRec(genreId, { parent: toCat, into: dest ? [dest] : [] }), ...retag(picks)]);
+}
 // 大カテゴリを統合して削除する。toCat がなければ削除だけ行う。
 // toGenre が undefined なら小カテゴリごと移し（同じ名前はまとめる）、そうでなければすべてを toGenre（null なら小カテゴリなし）にする
-export function mergeCategory(catId, toCat, toGenre) {
+export function mergeCategory(catId, toCat, toGenre, picks) {
   const { genres } = catMap().get(catId), to = catMap().get(toCat);
   if (!to) return change([catId, ...genres.map((g) => g.id)].map((id) => ({ ...tagRec(id), deleted: true })));
-  let order = to.genres.length;
+  let order = nextOrder(to);
   return change([tagRec(catId, { into: toGenre ? [toCat, toGenre] : [toCat] }), ...genres.map((g) => {
     if (toGenre !== undefined) return tagRec(g.id, { into: toGenre ? [toGenre] : [] });
     const dup = to.genres.find((x) => x.name === g.name);
-    return tagRec(g.id, dup ? { into: [dup.id] } : { parent: toCat, order: (recs.get(to.genres.at(-1)?.id)?.data.order ?? 0) + 1 + order++ });
-  })]);
+    return tagRec(g.id, dup ? { into: [dup.id] } : { parent: toCat, order: order++ });
+  }), ...retag(picks)]);
 }
 export async function runRecurring() {
   const news = generateRecurring(recurring(), exists, today());
