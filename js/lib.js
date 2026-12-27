@@ -121,19 +121,25 @@ export function generateRecurring(rules, exists, until) {
 
 // ---------- MacとiPhoneの受け渡しファイル ----------
 const KINDS = ['tx', 'account', 'category', 'budget', 'recurring', 'setting'];
-export const packRecords = (records, from) => JSON.stringify({ app: 'kakeibo', version: 1, from, createdAt: Date.now(),
+// partial: 一部の記録だけのファイル（自動の書き出し）。差分を読めない古い画面が誤って扱わないように、版を分ける
+export const packRecords = (records, from, partial = false) => JSON.stringify({ app: 'kakeibo', version: partial ? 2 : 1, from, ...(partial && { partial }), createdAt: Date.now(),
   records: records.map(({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted })) });
 export function unpackRecords(text) {
   let j;
   try { j = JSON.parse(text); } catch { j = null; }
   if (j?.app !== 'kakeibo' || !Array.isArray(j.records)) throw new Error('家計簿の受け渡しファイルではありません');
-  if (j.version !== 1) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
+  if (j.version !== 1 && !(j.version === 2 && j.partial === true)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
   const ok = (r) => r && typeof r.id === 'string' && r.id && r.id.length <= 200 && KINDS.includes(r.kind) && r.data && typeof r.data === 'object' && !Array.isArray(r.data)
     && Number.isSafeInteger(r.updatedAt) && r.updatedAt >= 0;
   if (!j.records.every(ok)) throw new Error('ファイルの内容が壊れています。もう一度送ってください');
   return j;
 }
 // 同じ記録は更新時刻が新しい方を残す。何度読み込んでも、どの順でも結果は同じ
+export function mergePacks(packs) {
+  const m = new Map();
+  for (const p of packs) for (const r of p.records) if (!m.has(r.id) || r.updatedAt > m.get(r.id).updatedAt) m.set(r.id, { ...r, pack: p });
+  return [...m.values()];
+}
 export const newerRecords = (incoming, current) => incoming.filter((r) => { const c = current.get(r.id); return !c || r.updatedAt > c.updatedAt; });
 
 // 今の内容(current)を、ファイルの内容(then)に戻すのに必要な変更

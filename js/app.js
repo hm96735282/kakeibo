@@ -42,7 +42,7 @@ const when = (ms) => (ms ? new Date(ms).toLocaleString('ja-JP', { month: 'numeri
 const head = (title, back) => h`<div class="head"><div class="left">${back && h`<a class="back" href="#/${back}" aria-label="戻る">${icon('left')}</a>`}<h1>${title}</h1></div>${syncPill()}</div>${banner()}`;
 function banner() {
   const first = !S.txs().length, days = S.isMac ? S.unsavedDays() : 0;
-  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${!S.installed && S.isMac && first ? h`<p class="note"><b>記録を始める前に、Dockへ追加することをおすすめします。</b>Safariのメニューバーの「ファイル」→「Dockに追加」で追加できます。Safariで付けた記録とDockで付けた記録は別々になるので、どちらか一方で使ってください。</p>` : ''}${S.isMac && first && !S.savedAt() ? h`<p class="note">以前の記録がある場合は、<a href="#/transfer">保存したファイルを読み込む</a>と元に戻ります。</p>` : ''}${days >= 3 ? h`<p class="note warn"><b>${days}日間、ファイルに保存していない変更があります。</b>右上の「保存する」を押してください。長く開かないと、ブラウザの中の記録が消えることがあります。</p>` : ''}</div>`;
+  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${!S.installed && S.isMac && first ? h`<p class="note"><b>記録を始める前に、Dockへ追加することをおすすめします。</b>Safariのメニューバーの「ファイル」→「Dockに追加」で追加できます。Safariで付けた記録とDockで付けた記録は別々になるので、どちらか一方で使ってください。</p>` : ''}${S.isMac && first && !S.savedAt() ? h`<p class="note">以前の記録がある場合は、<a href="#/transfer">保存したファイルを読み込む</a>と元に戻ります。</p>` : ''}${days >= 3 ? h`<p class="note warn"><b>${days}日間、ファイルに保存していない変更があります。</b>右上の「保存する」を押してください。長く開かないと、ブラウザの中の記録が消えることがあります。</p>` : ''}${!S.isMac && ui.autoAsk && S.autoCount() ? h`<div class="note ask"><span><b>前回までの記録${S.autoCount()}件を、まだ書き出していません。</b>「“ファイル”に保存」か「AirDrop」を選ぶと、控えを残せます。</span><button class="btn pri sm" data-a="auto-share">書き出す</button></div>` : ''}</div>`;
 }
 function syncPill() {
   const n = S.dirtyCount();
@@ -146,16 +146,17 @@ const views = {
   },
   transfer() {
     const n = S.dirtyCount(), sub = (t) => h`<p class="sub" style="margin:6px 0 12px">${t}</p>`;
-    const pick = (i) => h`<label class="btn">ファイルを選ぶ<input type="file" accept=".json,application/json" data-i="${i}" hidden></label>`;
+    const pick = (i) => h`<label class="btn">ファイルを選ぶ<input type="file" accept=".json,application/json" data-i="${i}" ${i === 'pack' && 'multiple'} hidden></label>`;
     const last = (t, l) => (t ? h`<br>${l}: ${when(t)}` : '');
     const note = h`<p class="sub">同じ記録を両方で直したときは、あとから直したほうが残ります。同じファイルを何度読み込んでも、二重にはなりません。</p>`;
     if (!S.isMac) return h`${head('Macと受け渡し', 'settings')}
       <section class="card"><h2>Macへ送る</h2>${sub(h`${n ? `まだ送っていない記録が${n}件あります。` : ''}共有の画面で「AirDrop」を選び、Macに送ってください。${last(S.handed(), '最後に送った日時')}`)}<button class="btn pri" data-a="send">Macへ送る</button></section>
-      <section class="card"><h2>Macから読み込む</h2>${sub('Macから届いたファイル（家計簿-Mac-….json）を選んでください。AirDropで届いたファイルは「ファイル」アプリに保存してから選びます。')}${pick('pack')}</section>${note}`;
+      <section class="card"><h2>Macから読み込む</h2>${sub('Macから届いたファイル（家計簿-Mac-….json）を選んでください。書き出した「自動」のファイルも、まとめて選べます。AirDropで届いたファイルは「ファイル」アプリに保存してから選びます。')}${pick('pack')}</section>${note}`;
     return h`${head('保存と受け渡し', 'settings')}
       <section class="card"><h2>ファイルに保存</h2>${sub(h`${n ? `まだ保存していない変更が${n}件あります。` : ''}すべての記録を1つのファイル（家計簿-Mac-….json）にします。「書類」の「家計簿」フォルダに置いてください。途中でキャンセルしたときは、もう一度押してください。${last(S.savedAt(), '最後に保存した日時')}`)}<button class="btn pri" data-a="save-file">保存する</button></section>
+      <section class="card"><h2>自動の書き出し</h2><p class="sub" style="margin-top:6px">入力が終わって1分たつと、開いてから変わった記録だけを「家計簿-自動-Mac-….json」に書き出します。元に戻すには「保存する」で作ったファイルも必要です。「保存する」を押したあとは、それより前の自動のファイルは消してかまいません。</p></section>
       <section class="card"><h2>iPhoneへ送る</h2>${sub(h`共有の画面で「AirDrop」を選び、iPhoneに送ってください。保存したファイルをFinderからAirDropで送っても同じです。${last(S.handed(), '最後に送った日時')}`)}<button class="btn" data-a="send">iPhoneへ送る</button></section>
-      <section class="card"><h2>ファイルを読み込む</h2>${sub('iPhoneから届いたファイルも、このMacで保存したファイルも読み込めます。今の記録に合流します。AirDropで届いたファイルは「ダウンロード」フォルダに入ります。')}${pick('pack')}</section>
+      <section class="card"><h2>ファイルを読み込む</h2>${sub('iPhoneから届いたファイルも、このMacで保存したファイルや自動のファイルも読み込めます。まとめて選べて、順番は問いません。今の記録に合流します。AirDropで届いたファイルは「ダウンロード」フォルダに入ります。')}${pick('pack')}</section>
       <section class="card"><h2>保存した時点に戻す</h2>${sub('間違えて消したり直したりしたときに、選んだファイルを作った時点の内容に戻します。そのあとに付けた記録は消えるので、先に「保存する」を押しておくと安心です。')}${pick('rollback')}</section>${note}`;
   },
 };
@@ -366,9 +367,9 @@ async function submit(next) {
 
 // ---------- 操作 ----------
 const download = (file) => { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
-const packFile = () => {
-  const pack = S.makePack(), t = new Date(), two = (x) => String(x).padStart(2, '0');
-  return { pack, file: new File([pack.text], `家計簿-${S.isMac ? 'Mac' : 'iPhone'}-${today()}-${two(t.getHours())}${two(t.getMinutes())}.json`, { type: 'application/json' }) };
+const packFile = (auto) => {
+  const pack = auto ? S.makeAuto() : S.makePack(), t = new Date(), two = (x) => String(x).padStart(2, '0');
+  return { pack, file: new File([pack.text], `家計簿-${auto ? '自動-' : ''}${S.isMac ? 'Mac' : 'iPhone'}-${today()}-${two(t.getHours())}${two(t.getMinutes())}.json`, { type: 'application/json' }) };
 };
 const go = (p) => { if (location.hash === `#/${p}`) render(); else location.hash = `#/${p}`; };
 const actions = {
@@ -390,6 +391,12 @@ const actions = {
     try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; throw new Error('共有の画面を開けませんでした'); }
     await S.markPacked(pack, !S.isMac); render(true);
     toast(`送りました。${S.isMac ? 'iPhone' : 'Mac'}で読み込んでください`);
+  },
+  'auto-share': async () => {
+    const { pack, file } = packFile(true);
+    if (!navigator.canShare?.({ files: [file] })) throw new Error('共有の画面を開けません。Safariで開き直してください');
+    try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; throw new Error('共有の画面を開けませんでした'); }
+    await S.markAuto(pack); toast('書き出しました');
   },
   'save-file': async () => {
     const { pack, file } = packFile();
@@ -481,10 +488,10 @@ main.addEventListener('change', async (e) => {
       const next = document.activeElement?.dataset?.id; render(true); if (next) $(`[data-i=budget][data-id="${next}"]`)?.focus();
     }
     if (k === 'pack' && el.files[0]) {
-      const text = await el.files[0].text(); el.value = '';
-      const r = S.readPack(text);
+      const texts = await Promise.all([...el.files].map((f) => f.text())); el.value = '';
+      const r = S.readPacks(texts), [p] = r.packs;
       if (!r.changed) { toast('新しい内容はありません。すでにそろっています'); return; }
-      confirmSheet('読み込みますか？', `${when(r.createdAt)} に${r.from === 'mac' ? 'Mac' : 'iPhone'}で作られたファイルです。記録${r.tx}件と、設定${r.changed - r.tx}件を取り込みます。`, '読み込む', async () => {
+      confirmSheet('読み込みますか？', `${r.packs.length > 1 ? `選んだ${r.packs.length}個のファイルをまとめて読み込みます。` : `${when(p.createdAt)} に${p.from === 'mac' ? 'Mac' : 'iPhone'}で作られたファイルです。`}記録${r.tx}件と、設定${r.changed - r.tx}件を取り込みます。`, '読み込む', async () => {
         await S.applyPack(r.rows); await S.runRecurring(); ui.period = curPeriod(); render(); toast('読み込みました');
       });
     }
@@ -540,13 +547,41 @@ S.subscribe((what) => {
   else document.querySelectorAll('.sync').forEach((el) => { el.outerHTML = syncPill(); });
   if (what === 'status' && $('#banner')) $('#banner').outerHTML = banner();
 });
+// Mac: 入力が落ち着いたら、差分を自動でファイルに書き出す
+let autoT;
+function autoLater(ms = 60000) {
+  if (!S.isMac) return;
+  clearTimeout(autoT); autoT = setTimeout(autoExport, ms);
+}
+async function autoExport() {
+  await S.settled();
+  if (!S.autoCount()) return;
+  if (sheet.open) { autoLater(15000); return; }
+  const { pack, file } = packFile(true);
+  download(file); await S.markAuto(pack);
+  toast(`${file.name} を自動で書き出しました`);
+}
+S.subscribe((what) => { if (what === 'data' && S.autoCount()) autoLater(); });
+// 書き出す前に閉じようとしたら確認を出す。閉じるのをやめたときは、すぐに書き出す
+addEventListener('beforeunload', (e) => {
+  if (!S.isMac || !S.autoCount()) return;
+  e.preventDefault(); e.returnValue = '';
+  autoLater(300);
+});
+// iPhone: 自動では書き出せないので、次に開いたときに知らせる
+const askAuto = () => { ui.autoAsk = S.autoCount() > 0; };
 const refresh = () => { if (document.visibilityState === 'visible') S.runRecurring(); };
-document.addEventListener('visibilitychange', refresh);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  askAuto(); if ($('#banner')) $('#banner').outerHTML = banner();
+  refresh();
+});
 setInterval(refresh, 60000);
 
 (async () => {
   try {
     await S.init();
+    askAuto(); if (S.autoCount()) autoLater();
     ui.period = curPeriod(); ui.year = Number(ui.period.slice(0, 4));
     render();
     await S.runRecurring();
