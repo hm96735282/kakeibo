@@ -19,10 +19,13 @@ export function donut(parts, total, label, value) {
   const seg = parts.filter((p) => p.value > 0).map((p) => {
     const w = Math.min((p.value / total) * Math.PI * 2, Math.PI * 2 - 0.0001), b = a + w, big = w > Math.PI ? 1 : 0;
     const d = `M${pt(R, a)}A${R} ${R} 0 ${big} 1 ${pt(R, b)}L${pt(r, b)}A${r} ${r} 0 ${big} 0 ${pt(r, a)}Z`;
+    // 似た色が並んでも見分けられるように、区切りの外側にアイコンを添える
+    const [ix, iy] = pt(R + 11, (a + b) / 2).split(' ');
+    const mark = p.icon && w > 0.15 ? h`<text x="${ix}" y="${iy}" class="d-icon">${p.icon}</text>` : '';
     a = b;
-    return h`<path d="${d}" fill="${p.color}" data-tip="${p.tip}"/>`;
+    return h`<path d="${d}" fill="${p.color}" data-tip="${p.tip}"/>${mark}`;
   });
-  return h`<svg class="donut" viewBox="0 0 200 200" role="img" aria-label="${label} ${value}">${seg}
+  return h`<svg class="donut" viewBox="-2 -2 204 204" role="img" aria-label="${label} ${value}">${seg}
     <text x="100" y="92" class="d-label">${label}</text><text x="100" y="114" class="d-value">${value}</text></svg>`;
 }
 
@@ -53,19 +56,4 @@ export function columns(data) {
       ${bar(c - w - 1, d.income, 'f-income')}${bar(c + 1, d.payment, 'f-payment')}
       <text x="${c}" y="${H - 8}" class="tick" text-anchor="middle">${showLabel(i, data.length) && d.label}</text></g>`;
   })}</svg>`;
-}
-
-// 資産残高の折れ線
-export function line(data) {
-  const W = width(), H = 240, L = 58, B = 26, T = 12;
-  const vs = data.map((d) => d.value), hi = Math.max(...vs, 0), lo = Math.min(...vs, 0);
-  const max = hi > 0 ? niceMax(hi) : 0, min = lo < 0 ? -niceMax(-lo) : 0;
-  const { y, ticks } = frame(W, H, L, B, T, max === min ? 1000 : max, min);
-  const bw = (W - L) / data.length, x = (i) => L + (i + 0.5) * bw;
-  const pts = data.map((d, i) => `${x(i).toFixed(1)} ${y(d.value).toFixed(1)}`);
-  return h`<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="資産残高の推移">${ticks}
-    <path class="area" d="M${x(0)} ${y(0)}L${raw(pts.join('L'))}L${x(data.length - 1)} ${y(0)}Z"/><path class="line" d="M${raw(pts.join('L'))}"/>
-    ${data.map((d, i) => h`<g class="hit" data-tip="${d.tip}"><rect x="${x(i) - bw / 2}" y="${T}" width="${bw}" height="${H - T - B}" class="hitbox"/>
-      <circle cx="${x(i)}" cy="${y(d.value)}" r="4" class="dot ${i === data.length - 1 ? 'last' : ''}"/>
-      <text x="${x(i)}" y="${H - 8}" class="tick" text-anchor="middle">${showLabel(i, data.length) && d.label}</text></g>`)}</svg>`;
 }
