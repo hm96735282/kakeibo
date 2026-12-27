@@ -92,18 +92,21 @@ const all = (kind) => [...recs.values()].filter((r) => r.kind === kind && !r.del
 const memo = (k, fn) => (cache[k] ??= fn());
 // 記録に付いたタグから、大（categoryId）・中（genreId）・小（subId）カテゴリを求める
 const view = () => memo('view', () => tagView(new Map(all('tag').map(({ id, ...t }) => [id, t]))));
-const sorted = (t) => ({ ...t, ...view().classify(t.tags) });
+const sorted = (t) => ({ ...t, ...view().classify(t.tags), ...view().marksOf(t.tags, t.off) });
 export const txs = () => memo('tx', () => all('tx').map(sorted).sort((a, b) =>
   (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.createdAt || 0) - (a.createdAt || 0))));
 export const categories = () => memo('cat', () => view().cats);
 export const recurring = () => memo('rec', () => all('recurring').map(sorted));
 // カテゴリのID → { name, path: [大, 中, 小のID], kids }
 export const node = (id) => view().nodes.get(id);
+// 集計タグの一覧と、カテゴリの並び [大, 中, 小のID] から付く集計タグ
+export const groups = () => view().groups;
+export const marksOn = (path) => view().marksOn(path.filter(Boolean));
 export const catMap = () => memo('catm', () => new Map(categories().map((c) => [c.id, c])));
 export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r && !r.deleted ? r.data.value : d; };
 
 // ---------- 書き込み ----------
-const same = (a, b) => !!b && !!a.deleted === !!b.deleted && Object.keys({ ...a.data, ...b.data }).every((k) => a.data[k] === b.data[k]);
+const same = (a, b) => !!b && !!a.deleted === !!b.deleted && Object.keys({ ...a.data, ...b.data }).every((k) => JSON.stringify(a.data[k]) === JSON.stringify(b.data[k]));
 export const put = (list) => inOrder(async () => {
   const now = Date.now();
   // カテゴリは画面の形（大カテゴリの中に中・小カテゴリ）で受け取り、変わったタグだけを書く
@@ -134,23 +137,37 @@ async function change(list) {
   const at = new Map(list.map(({ id }) => [id, recs.get(id)?.updatedAt]));
   return () => put(old.filter(({ id }) => recs.get(id)?.updatedAt === at.get(id)));
 }
+// 記録に直接付けた集計タグは残し、カテゴリから付く分は新しいカテゴリに従う。
 // 記録ごとに移し先を選んだものだけは、記録のタグを付け替える。picks: 記録のID → [大, 中, 小カテゴリ]
-const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map(([id, tags]) => ({ id, kind: 'tx', data: { ...recs.get(id).data, tags: tags.filter(Boolean) } }));
+const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map(([id, path]) => { const { data } = recs.get(id); return { id, kind: 'tx', data: { ...data, tags: [...path.filter(Boolean), ...view().marksOf(data.tags).own] } }; });
 // カテゴリを移動・統合・削除する。
 //   under: 名前のまま、このカテゴリの下に移す（同じ名前があればまとめる）
 //   into: このカテゴリにまとめて消す。keepKids なら、下のカテゴリは into の下に残す
 //   どちらもなければ、下のカテゴリごと削除だけ行う
+// まとめて移すときは、これまで付いていた集計タグが外れないように、移動元から受け継いでいた分をそのカテゴリに付ける
 export function relocate(id, { under, into, keepKids }, picks) {
+  const keepMarks = (n, dest, own) => { const has = marksOn(dest.path), all = [...new Set([...marksOn(n.path.slice(0, -1)).filter((x) => !has.includes(x)), ...(n.marks || []).filter((x) => own || !has.includes(x))])]; return all.length || n.marks ? { marks: all } : {}; };
   const list = new Map(), next = new Map(), set = (n, data) => list.set(n.id, tagRec(n.id, data));
   const order = (p) => { const o = next.get(p.id) ?? (p.kids.at(-1)?.order ?? -1) + 1; next.set(p.id, o + 1); return o; };
-  const merge = (n, to, keep) => { set(n, { into: [to.id] }); n.kids.forEach((k) => (keep ? put1(k, to) : merge(k, to, false))); };
-  const put1 = (n, p) => { const dup = p.kids.find((x) => x.id !== n.id && x.name === n.name); if (dup) merge(n, dup, true); else set(n, { parent: p.id, order: order(p) }); };
+  const merge = (n, to, keep) => { set(n, { into: [to.id], ...keepMarks(n, to, false) }); n.kids.forEach((k) => (keep ? put1(k, to) : merge(k, to, false))); };
+  const put1 = (n, p) => { const dup = p.kids.find((x) => x.id !== n.id && x.name === n.name); if (dup) merge(n, dup, true); else set(n, { parent: p.id, order: order(p), ...keepMarks(n, p, true) }); };
   const n = node(id);
   if (under) put1(n, node(under));
   else if (into) merge(n, node(into), keepKids);
   else { const drop = (x) => { list.set(x.id, { ...tagRec(x.id), deleted: true }); x.kids.forEach(drop); }; drop(n); }
   return change([...list.values(), ...retag(picks)]);
 }
+// ---------- 集計タグ ----------
+// 名前と、付けるカテゴリ（cats: カテゴリのIDの集まり）をまとめて保存する
+export function saveGroup({ id = `t-${uid()}`, name, cats }) {
+  const list = [{ id, kind: 'tag', data: recs.has(id) ? { ...recs.get(id).data, name } : { name, group: true, parent: null, order: Math.max(-1, ...groups().map((g) => g.order ?? 0)) + 1 } }];
+  for (const n of view().nodes.values()) {
+    const had = (n.marks || []).includes(id), has = cats.has(n.id);
+    if (had !== has) list.push(tagRec(n.id, { marks: has ? [...(n.marks || []), id] : n.marks.filter((x) => x !== id) }));
+  }
+  return change(list);
+}
+export const removeGroup = (id) => change([{ ...tagRec(id), deleted: true }]);
 // ---------- Claudeで過去の記録を整理する ----------
 // 番号と記録の対応は、この端末の中だけに置く。保存や受け渡しのファイルには入れない
 export const tidy = () => meta.tidy;

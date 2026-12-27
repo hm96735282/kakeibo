@@ -202,3 +202,7 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .td-in{width:100%;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px;font-size:16px;line-height:1.5;resize:vertical}
 .td-text{max-height:50vh;overflow:auto;margin:0 0 10px;padding:12px;border-radius:12px;background:var(--sunken);font-size:.8rem;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
 .td-bad{margin:10px 0;font-size:.88rem}.td-bad summary{cursor:pointer;color:var(--warn);font-weight:600}.td-bad p{margin:8px 0;overflow-wrap:anywhere}
+.row .s.tags{color:var(--accent);white-space:normal}
+.field.marks{align-items:start;padding:12px 0 0}.field.marks>span{line-height:36px}
+.mk-row{display:flex;align-items:center;gap:8px;padding-left:calc(var(--lv)*26px);padding-right:16px;border-bottom:1px solid var(--line)}
+.mk-row .row{flex:1;min-width:0;border:0}.mk-row .btn{flex:none}.mk-row .pick:disabled{opacity:.55}
