@@ -73,13 +73,14 @@ export function groupSum(tx, keyFn) {
 export const positiveSum = (groups) => groups.reduce((s, g) => s + Math.max(0, g.sum), 0);
 export const percent = (sum, base) => (base > 0 ? (sum / base) * 100 : 0);
 // ---------- タグ ----------
-// 大カテゴリも小カテゴリも同じ「タグ」。記録は付いているタグのIDの一覧（tags）だけを持つ。
+// 大・中・小カテゴリはどれも同じ「タグ」。記録は付いているタグのIDの一覧（tags）だけを持つ。
 //   大カテゴリ: { name, type, icon, color, order, hidden, parent: null }
-//   小カテゴリ: { name, order, parent: 大カテゴリのID }
-// 統合・削除したタグには into（代わりのタグのIDの一覧。空なら外すだけ）を付ける。
+//   中カテゴリ: { name, order, parent: 大カテゴリのID }
+//   小カテゴリ: { name, order, parent: 中カテゴリのID }
+// 統合・削除したタグには into（代わりのタグのIDの一覧。空なら親だけを残す）を付ける。
 // 記録は書き換えずに読むときに置き換えるので、別の端末からあとで届いた記録も同じ扱いになる。
 
-// 以前の形（大カテゴリの中に小カテゴリを入れ、記録が categoryId・genreId を持つ）を、タグの形にする。
+// 以前の形（大カテゴリの中に genres を入れ、記録が categoryId・genreId を持つ）を、タグの形にする。
 // 更新時刻はそのまま引き継ぐので、どの端末で変換しても同じ結果になる
 const isOldForm = (r) => r.kind === 'category' || ((r.kind === 'tx' || r.kind === 'recurring') && ('categoryId' in r.data || 'genreId' in r.data));
 // 収入・口座・予算と、月の開始日の設定は使わないので、以前のデータやファイルに入っていても読み飛ばす
@@ -94,37 +95,39 @@ export function upgrade(records) {
     if ('fromAccountId' in r.data || 'toAccountId' in r.data) { const { fromAccountId, toAccountId, ...data } = r.data; r = { ...r, data }; }
     if (!isOldForm(r)) return [r];
     if (r.kind === 'category') {
-      const { genres = [], ...data } = r.data;
-      return [{ ...r, kind: 'tag', data: { ...data, parent: null } }, ...genres.map((g, order) => ({ ...r, id: g.id, kind: 'tag', data: { name: g.name, parent: r.id, order } }))];
+      const { genres = [], ...data } = r.data, tag = (id, d) => ({ ...r, id, kind: 'tag', data: d });
+      return [tag(r.id, { ...data, parent: null }), ...genres.flatMap((g, order) => [tag(g.id, { name: g.name, parent: r.id, order }),
+        ...(g.subs || []).map((x, k) => tag(x.id, { name: x.name, parent: g.id, order: k }))])];
     }
-    const { categoryId, genreId, ...data } = r.data;
-    return [{ ...r, data: { ...data, tags: [categoryId, (parent.get(genreId) ?? categoryId) === categoryId && genreId].filter(Boolean) } }];
+    const { categoryId, genreId, subId, ...data } = r.data;
+    return [{ ...r, data: { ...data, tags: [categoryId, (parent.get(genreId) ?? categoryId) === categoryId && genreId, subId].filter(Boolean) } }];
   });
 }
-// tags: タグのID → 中身。画面で使う形（大カテゴリの一覧と、記録ごとの大・小カテゴリ）を作る
+// tags: タグのID → 中身。画面で使う形（大カテゴリの一覧と、記録ごとの大・中・小カテゴリ）を作る
 export function tagView(tags) {
-  const expand = (id, path = []) => {
-    const into = tags.get(id)?.into;
-    if (!into || path.includes(id)) return [id];
-    return into.flatMap((x) => expand(x, [...path, id]));
+  // 下の階層のタグほど詳しいので、いちばん下のタグだけで分類が決まる
+  const depth = (id) => { let n = 0; for (let t = tags.get(id); t && n < 5; t = tags.get(t.parent)) n++; return n; };
+  const deepest = (ids) => ids.filter((x) => tags.has(x)).reduce((a, x) => (a && depth(a) >= depth(x) ? a : x), null);
+  // タグの今の位置を、大カテゴリからのIDの並びで返す
+  const place = (id, seen = new Set(), via = 0) => {
+    const t = tags.get(id);
+    if (!t || via > 20) return [];
+    if (t.into && !seen.has(id)) return place(deepest(t.into) ?? t.parent, seen.add(id), via + 1);
+    if (!t.parent) return t.type ? [id] : [];
+    const up = place(t.parent, seen, via + 1);
+    return up.length && up.length < 3 ? [...up, id] : up;
   };
-  const live = (id) => expand(id).includes(id);
-  const parentOf = (id) => { const p = tags.get(id)?.parent; return p ? expand(p).find((x) => !tags.get(x)?.parent) ?? null : null; };
+  const paths = new Map([...tags.keys()].map((id) => [id, place(id)])), nodes = new Map();
+  for (const [id, path] of paths) if (path.at(-1) === id) nodes.set(id, { ...tags.get(id), id, path, kids: [] });
+  for (const n of nodes.values()) if (n.path.length > 1) nodes.get(n.path.at(-2))?.kids.push(n);
   const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
-  const parents = new Map(), cats = new Map();
-  for (const [id, t] of tags) if (live(id)) { if (t.parent) parents.set(id, parentOf(id)); else if (t.type) cats.set(id, { ...t, id, genres: [] }); }
-  for (const [id, p] of parents) cats.get(p)?.genres.push({ id, name: tags.get(id).name, order: tags.get(id).order });
-  for (const c of cats.values()) c.genres = c.genres.sort(byOrder).map(({ id, name }) => ({ id, name }));
-  const isSub = (id) => !!tags.get(id)?.parent;
-  // 小カテゴリの今の親を必ず優先する。小カテゴリを別の大カテゴリに移したあと、記録に前の大カテゴリのタグが残っていても食い違わない。
-  // 大カテゴリは1つの記録に1つだけに決まるので、集計で同じ金額を二重に数えることもない
-  const classify = (list = [], seen = new Set()) => {
-    const sub = list.find(isSub), top = sub ? tags.get(sub).parent : list.find((x) => tags.has(x)), id = sub ?? top, into = tags.get(id)?.into;
-    if (into && !seen.has(id)) return classify(sub ? [...into, top] : into, seen.add(id));
-    if (sub && parents.has(sub) && cats.has(parents.get(sub))) return { categoryId: parents.get(sub), genreId: sub };
-    return { categoryId: cats.has(top) ? top : null, genreId: null };
-  };
-  return { cats: [...cats.values()].sort(byOrder), classify };
+  for (const n of nodes.values()) n.kids.sort(byOrder);
+  const cats = [...nodes.values()].filter((n) => n.path.length === 1).sort(byOrder).map(({ kids, path, into, ...c }) => ({ ...c,
+    genres: kids.map((g) => ({ id: g.id, name: g.name, subs: g.kids.map((x) => ({ id: x.id, name: x.name })) })) }));
+  // いちばん下のタグの今の親をたどって決める。カテゴリを移したあと、記録に前の親のタグが残っていても食い違わない。
+  // 分類は1つの記録に1通りだけなので、集計で同じ金額を二重に数えることもない
+  const classify = (list = []) => { const [categoryId = null, genreId = null, subId = null] = paths.get(deepest(list)) || []; return { categoryId, genreId, subId }; };
+  return { cats, nodes, classify };
 }
 
 // ---------- 繰り返し ----------
@@ -153,9 +156,9 @@ export function generateRecurring(rules, exists, until) {
     for (const date of dueDates(r, until)) {
       const id = `rec-${r.id}-${date}`;
       if (exists(id)) continue;
-      const { type, amount, categoryId, genreId, place, item, memo } = r;
+      const { type, amount, categoryId, genreId, subId, place, item, memo } = r;
       out.push({ id, kind: 'tx', updatedAt: utc(date).getTime(), data: {
-        type, amount, categoryId, genreId, place, item, memo, date, recurringId: r.id, createdAt: utc(date).getTime() } });
+        type, amount, categoryId, genreId, subId, place, item, memo, date, recurringId: r.id, createdAt: utc(date).getTime() } });
     }
   }
   return out;
@@ -163,14 +166,14 @@ export function generateRecurring(rules, exists, until) {
 
 // ---------- MacとiPhoneの受け渡しファイル ----------
 const KINDS = ['tx', 'tag', 'account', 'category', 'budget', 'recurring', 'setting'];
-// 版2からタグの形。更新前のアプリは版2を読み込まずに更新を案内するので、古い形に戻ることはない
-export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 2, from, createdAt,
+// 版2からタグの形、版3から3階層。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
+export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 3, from, createdAt,
   records: records.map(({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted })) });
 export function unpackRecords(text) {
   let j;
   try { j = JSON.parse(text); } catch { j = null; }
   if (j?.app !== 'kakeibo' || !Array.isArray(j.records)) throw new Error('家計簿の受け渡しファイルではありません');
-  if (j.version !== 1 && j.version !== 2) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
+  if (![1, 2, 3].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
   const ok = (r) => r && typeof r.id === 'string' && r.id && r.id.length <= 200 && KINDS.includes(r.kind) && r.data && typeof r.data === 'object' && !Array.isArray(r.data)
     && Number.isSafeInteger(r.updatedAt) && r.updatedAt >= 0;
   if (!j.records.every(ok)) throw new Error('ファイルの内容が壊れています。もう一度送ってください');
@@ -213,13 +216,13 @@ export function parseCSV(text) {
   if (cell || row.length) { row.push(cell); rows.push(row); }
   return rows.filter((r) => r.some((x) => x.trim()));
 }
-export const HEADER = ['日付', 'カテゴリ', 'カテゴリの内訳', '品目', 'メモ', 'お店', '通貨', '支出', '集計の設定', 'ID'];
+export const HEADER = ['日付', 'カテゴリ', 'カテゴリの内訳', '小カテゴリ', '品目', 'メモ', 'お店', '通貨', '支出', '集計の設定', 'ID'];
 export function exportCSV(tx, cats) {
   const esc = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const lines = [HEADER.join(',')];
   for (const t of [...tx].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
-    const c = cats.get(t.categoryId), g = c?.genres?.find((x) => x.id === t.genreId);
-    lines.push([t.date, c?.name || '-', g?.name || '-', t.item, t.memo, t.place, 'JPY', t.amount,
+    const c = cats.get(t.categoryId), g = c?.genres?.find((x) => x.id === t.genreId), u = g?.subs?.find((x) => x.id === t.subId);
+    lines.push([t.date, c?.name || '-', g?.name || '-', u?.name || '-', t.item, t.memo, t.place, 'JPY', t.amount,
       t.excluded ? '集計に含めない' : '常に集計に含める', t.id].map((v) => esc(String(v ?? ''))).join(','));
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
@@ -241,8 +244,8 @@ export function importCSV(text, { cats, exists, uid }) {
   if (col('日付') < 0 || col('支出') < 0) throw new Error('「日付」と「支出」の列が見つかりません。ZaimのCSV、またはこのアプリで書き出したCSVを選んでください。');
   const out = [], catRecs = new Map(), importId = uid();
   const res = { records: out, added: 0, duplicated: 0, ignored: 0, skipped: [], importId };
-  const C = [...cats.values()].map((c) => ({ ...c, genres: [...(c.genres || [])] }));
-  const findCat = (name, genre) => {
+  const C = [...cats.values()].map((c) => ({ ...c, genres: (c.genres || []).map((g) => ({ ...g, subs: [...(g.subs || [])] })) }));
+  const findCat = (name, genre, sub) => {
     if (!name) return {};
     let c = C.find((x) => x.name === name);
     if (!c) {
@@ -251,8 +254,10 @@ export function importCSV(text, { cats, exists, uid }) {
       C.push(c); catRecs.set(c.id, c);
     }
     let g = genre && c.genres.find((x) => x.name === genre);
-    if (genre && !g) { g = { id: `g-${uid()}`, name: genre }; c.genres.push(g); catRecs.set(c.id, c); }
-    return { categoryId: c.id, genreId: g ? g.id : null };
+    if (genre && !g) { g = { id: `g-${uid()}`, name: genre, subs: [] }; c.genres.push(g); catRecs.set(c.id, c); }
+    let u = g && sub && g.subs.find((x) => x.name === sub);
+    if (g && sub && !u) { u = { id: `g-${uid()}`, name: sub }; g.subs.push(u); catRecs.set(c.id, c); }
+    return { categoryId: c.id, genreId: g ? g.id : null, subId: u ? u.id : null };
   };
   const seen = new Map();
   rows.forEach((r, i) => {
@@ -276,7 +281,7 @@ export function importCSV(text, { cats, exists, uid }) {
     }
     if (exists(id)) { res.duplicated++; return; }
     out.push({ id, kind: 'tx', data: {
-      type: 'payment', date, amount: Math.round(amount), ...findCat(v('カテゴリ'), v('カテゴリの内訳')),
+      type: 'payment', date, amount: Math.round(amount), ...findCat(v('カテゴリ'), v('カテゴリの内訳'), v('小カテゴリ')),
       item: v('品目'), memo: v('メモ'), place: v('お店'), excluded: v('集計の設定').includes('含めない'), importId, createdAt: Date.now() - i } });
     res.added++;
   });

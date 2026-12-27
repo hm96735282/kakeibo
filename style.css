@@ -198,3 +198,4 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .pick-to{position:sticky;bottom:0;margin:12px -4px 0;padding:12px;border-radius:14px;background:var(--surface);border:1px solid var(--line);box-shadow:0 -4px 18px rgb(0 0 0/.14)}
 .pick-to>div{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
 .pick-to select{flex:1;min-width:0;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:0 8px;font-size:16px}
+.chips.subs{padding-left:10px;border-left:3px solid var(--accent)}

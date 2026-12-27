@@ -90,13 +90,15 @@ export const live = (id) => recs.has(id) && !recs.get(id).deleted;
 // ---------- 読み出し ----------
 const all = (kind) => [...recs.values()].filter((r) => r.kind === kind && !r.deleted).map((r) => ({ ...r.data, id: r.id }));
 const memo = (k, fn) => (cache[k] ??= fn());
-// 記録に付いたタグから、大カテゴリ（categoryId）と小カテゴリ（genreId）を求める
+// 記録に付いたタグから、大（categoryId）・中（genreId）・小（subId）カテゴリを求める
 const view = () => memo('view', () => tagView(new Map(all('tag').map(({ id, ...t }) => [id, t]))));
 const sorted = (t) => ({ ...t, ...view().classify(t.tags) });
 export const txs = () => memo('tx', () => all('tx').map(sorted).sort((a, b) =>
   (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.createdAt || 0) - (a.createdAt || 0))));
 export const categories = () => memo('cat', () => view().cats);
 export const recurring = () => memo('rec', () => all('recurring').map(sorted));
+// カテゴリのID → { name, path: [大, 中, 小のID], kids }
+export const node = (id) => view().nodes.get(id);
 export const catMap = () => memo('catm', () => new Map(categories().map((c) => [c.id, c])));
 export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r && !r.deleted ? r.data.value : d; };
 
@@ -104,7 +106,7 @@ export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r 
 const same = (a, b) => !!b && !!a.deleted === !!b.deleted && Object.keys({ ...a.data, ...b.data }).every((k) => a.data[k] === b.data[k]);
 export const put = (list) => inOrder(async () => {
   const now = Date.now();
-  // カテゴリは画面の形（大カテゴリの中に小カテゴリ）で受け取り、変わったタグだけを書く
+  // カテゴリは画面の形（大カテゴリの中に中・小カテゴリ）で受け取り、変わったタグだけを書く
   const rows = list.flatMap((r) => (r.kind === 'category' ? upgrade([r]).filter((x) => !same(x, recs.get(x.id))) : upgrade([r]))).map((r) => ({
     id: r.id, kind: r.kind, data: r.data, deleted: !!r.deleted, dirty: 1,
     updatedAt: r.updatedAt ?? Math.max(now, (recs.get(r.id)?.updatedAt || 0) + 1),
@@ -130,28 +132,22 @@ async function change(list) {
   await put(list);
   return () => put(old);
 }
-// 記録ごとに移し先を選んだものだけは、記録のタグを付け替える。picks: 記録のID → [大カテゴリ, 小カテゴリ]
+// 記録ごとに移し先を選んだものだけは、記録のタグを付け替える。picks: 記録のID → [大, 中, 小カテゴリ]
 const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map(([id, tags]) => ({ id, kind: 'tx', data: { ...recs.get(id).data, tags: tags.filter(Boolean) } }));
-const nextOrder = (cat) => (recs.get(cat.genres.at(-1)?.id)?.data.order ?? -1) + 1;
-// 小カテゴリを移動・削除する。toGenre が undefined なら名前のまま toCat へ移し（同じ名前があればまとめる）、
-// そうでなければ toCat の小カテゴリ toGenre（null なら小カテゴリなし）にまとめて削除する
-export function moveGenre(genreId, toCat, toGenre, picks) {
-  const to = catMap().get(toCat), dup = to.genres.find((x) => x.id !== genreId && x.name === recs.get(genreId).data.name);
-  if (toGenre === undefined && !dup) return change([tagRec(genreId, { parent: toCat, order: nextOrder(to) }), ...retag(picks)]);
-  const dest = toGenre === undefined ? dup.id : toGenre;
-  return change([tagRec(genreId, { parent: toCat, into: dest ? [dest] : [] }), ...retag(picks)]);
-}
-// 大カテゴリを統合して削除する。toCat がなければ削除だけ行う。
-// toGenre が undefined なら小カテゴリごと移し（同じ名前はまとめる）、そうでなければすべてを toGenre（null なら小カテゴリなし）にする
-export function mergeCategory(catId, toCat, toGenre, picks) {
-  const { genres } = catMap().get(catId), to = catMap().get(toCat);
-  if (!to) return change([catId, ...genres.map((g) => g.id)].map((id) => ({ ...tagRec(id), deleted: true })));
-  let order = nextOrder(to);
-  return change([tagRec(catId, { into: toGenre ? [toCat, toGenre] : [toCat] }), ...genres.map((g) => {
-    if (toGenre !== undefined) return tagRec(g.id, { into: toGenre ? [toGenre] : [] });
-    const dup = to.genres.find((x) => x.name === g.name);
-    return tagRec(g.id, dup ? { into: [dup.id] } : { parent: toCat, order: order++ });
-  }), ...retag(picks)]);
+// カテゴリを移動・統合・削除する。
+//   under: 名前のまま、このカテゴリの下に移す（同じ名前があればまとめる）
+//   into: このカテゴリにまとめて消す。keepKids なら、下のカテゴリは into の下に残す
+//   どちらもなければ、下のカテゴリごと削除だけ行う
+export function relocate(id, { under, into, keepKids }, picks) {
+  const list = new Map(), next = new Map(), set = (n, data) => list.set(n.id, tagRec(n.id, data));
+  const order = (p) => { const o = next.get(p.id) ?? (p.kids.at(-1)?.order ?? -1) + 1; next.set(p.id, o + 1); return o; };
+  const merge = (n, to, keep) => { set(n, { into: [to.id] }); n.kids.forEach((k) => (keep ? put1(k, to) : merge(k, to, false))); };
+  const put1 = (n, p) => { const dup = p.kids.find((x) => x.id !== n.id && x.name === n.name); if (dup) merge(n, dup, true); else set(n, { parent: p.id, order: order(p) }); };
+  const n = node(id);
+  if (under) put1(n, node(under));
+  else if (into) merge(n, node(into), keepKids);
+  else { const drop = (x) => { list.set(x.id, { ...tagRec(x.id), deleted: true }); x.kids.forEach(drop); }; drop(n); }
+  return change([...list.values(), ...retag(picks)]);
 }
 export async function runRecurring() {
   const news = generateRecurring(recurring(), exists, today());
