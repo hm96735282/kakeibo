@@ -366,6 +366,13 @@ export function importCSV(text, { cats, exists, uid, groups = [] }) {
   return res;
 }
 
+// 読み込む記録のうち、IDは違うのに、今ある記録と内容がすべて同じものの件数。別のCSVから同じ記録を二重に入れるのに気付けるようにする
+export function sameContent(records, txs) {
+  const key = (t) => JSON.stringify([t.date, t.amount, cell(t.place), cell(t.item), cell(t.memo)]), left = new Map();
+  for (const t of txs) left.set(key(t), (left.get(key(t)) || 0) + 1);
+  return records.filter(({ data }) => { const k = key(data), n = left.get(k); if (n) left.set(k, n - 1); return !!n; }).length;
+}
+
 // ---------- Claudeで過去の記録を整理する ----------
 // 送るのは「お店・品目・今のカテゴリ」だけ。金額・日付・メモは入れない。同じ組み合わせは1行にまとめる。
 // serial は一覧ごとに変わる文字。番号の頭に付け、前の一覧への返答を取り違えないようにする

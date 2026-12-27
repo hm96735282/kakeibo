@@ -45,12 +45,12 @@ const when = (ms) => (ms ? new Date(ms).toLocaleString('ja-JP', { month: 'numeri
 const head = (title, back) => h`<div class="head"><div class="left">${back && h`<a class="back" href="#/${back}" aria-label="戻る">${icon('left')}</a>`}<h1>${title}</h1></div>${syncPill()}</div>${banner()}`;
 const FREQ = { daily: '毎日', weekly: '毎週', monthly: '毎月' };
 function banner() {
-  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${!S.isMac && S.autoDue() ? h`<div class="note ask"><span><b>${FREQ[S.freq()]}の書き出しの時期です。</b>未保存の記録が${S.dirtyCount()}件あります。「AirDrop」か「“ファイル”に保存」（保存先は「このiPhone内」）を選んでください。</span><button class="btn pri sm" data-a="send">書き出す</button></div>` : ''}</div>`;
+  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${!S.isMac && S.autoDue() ? h`<div class="note ask"><span><b>${FREQ[S.freq()]}の書き出しの時期です。</b>まだ保存していない変更があります。「AirDrop」か「“ファイル”に保存」（保存先は「このiPhone内」）を選んでください。</span><button class="btn pri sm" data-a="send">書き出す</button></div>` : ''}</div>`;
 }
 function syncPill() {
   const n = S.dirtyCount();
-  if (!S.isMac) return h`<button class="sync ${n ? 'pending' : ''}" data-a="go" data-v="transfer">${n ? `未保存 ${n}件` : S.savedAt() ? '保存済み' : '未保存なし'}</button>`;
-  return n ? h`<button class="sync save" data-a="save-file">保存する（未保存 ${n}件）</button>` : h`<button class="sync" data-a="go" data-v="transfer">${S.savedAt() ? '保存済み' : '未保存なし'}</button>`;
+  if (!S.isMac) return h`<button class="sync ${n ? 'pending' : ''}" data-a="go" data-v="transfer">${n ? '未保存の変更あり' : S.savedAt() ? '保存済み' : '未保存なし'}</button>`;
+  return n ? h`<button class="sync save" data-a="save-file">保存する（未保存の変更あり）</button>` : h`<button class="sync" data-a="go" data-v="transfer">${S.savedAt() ? '保存済み' : '未保存なし'}</button>`;
 }
 const periodNav = () => h`<div class="period"><button data-a="period" data-n="-1" aria-label="前の月">${icon('left')}</button><div class="lab">${mlabel(ui.period)}</div><button data-a="period" data-n="1" aria-label="次の月">${icon('right')}</button></div>`;
 const yearNav = () => h`<div class="period"><button data-a="year" data-n="-1" aria-label="前の年">${icon('left')}</button><div class="lab">${yearName(ui.year)}${firstMonth() === 1 ? '' : h`<small>${ui.year}年4月〜${ui.year + 1}年3月</small>`}</div><button data-a="year" data-n="1" aria-label="次の年">${icon('right')}</button></div>`;
@@ -138,25 +138,26 @@ const views = {
       <section class="card"><header><h2>集計タグ</h2></header><div class="rows">${v.groups.map((g) => h`<div class="row ${g.parent ? 'kid' : ''}"><span class="mid"><span class="t">#${g.name}</span><span class="s wrap">${[...v.nodes.values()].filter((n) => n.marks?.includes(g.id)).map((n) => n.path.map((id) => v.nodes.get(id).name).join(' › ')).join('、')}</span></span></div>`)}</div></section>`;
   },
   csv() {
-    const batches = new Map();
+    const batches = new Map(), n = S.txs().length;
     for (const t of S.txs()) if (t.importId) batches.set(t.importId, (batches.get(t.importId) || 0) + 1);
-    return h`${head('CSV', 'settings')}${S.needsSwitch() ? h`<p class="note">新しい構成に合わせて書き直したCSVは、先に<a href="#/switch">新しいカテゴリの構成で始める</a>と読み込めます。</p>` : ''}<section class="card"><h2>読み込む</h2><p class="sub" style="margin:6px 0 12px">このアプリで書き出したCSVか、Zaimのファイル出力を選んでください。カテゴリと集計タグは、今あるものと名前で対応づけます。今の構成にない名前の行は読み込まず、一覧でお知らせします。取り込むのは支出だけです。同じ行は二重に取り込みません。</p><label class="btn pri">ファイルを選ぶ<input type="file" accept=".csv,text/csv,text/plain" data-i="csv" hidden></label></section>
+    return h`${head('CSV', 'settings')}${S.needsSwitch() ? h`<p class="note">新しい構成に合わせて書き直したCSVは、先に<a href="#/switch">新しいカテゴリの構成で始める</a>と読み込めます。</p>` : ''}<section class="card"><h2>読み込む</h2><p class="sub" style="margin:6px 0 12px">このアプリで書き出したCSVか、Zaimのファイル出力を選んでください。カテゴリと集計タグは、今あるものと名前で対応づけます。今の構成にない名前の行は読み込まず、一覧でお知らせします。取り込むのは支出だけです。同じ行は二重に取り込みません。いまの記録は${n.toLocaleString()}件です。</p><label class="btn pri">ファイルを選ぶ<input type="file" accept=".csv,text/csv,text/plain" data-i="csv" hidden></label></section>
       ${batches.size ? h`<section class="card"><h2>読み込みの取り消し</h2><div class="rows" style="margin-top:8px">${[...batches].map(([id, n]) => h`<div class="row"><span class="mid">${n}件の読み込み</span><button class="btn sm danger" data-a="undo-import" data-id="${id}">取り消す</button></div>`)}</div></section>` : ''}
-      <section class="card"><h2>書き出す</h2><p class="sub" style="margin:6px 0 12px">すべての記録（${S.txs().length}件）をCSVにします。ExcelやNumbersで開けます。</p><button class="btn" data-a="export">CSVを書き出す</button></section>`;
+      <section class="card"><h2>書き出す</h2><p class="sub" style="margin:6px 0 12px">すべての記録（${n}件）をCSVにします。ExcelやNumbersで開けます。</p><button class="btn" data-a="export">CSVを書き出す</button></section>
+      ${n || ui.cleared ? h`<section class="card"><h2>記録をすべて消す</h2><p class="sub" style="margin:6px 0 12px">支出の記録だけをすべて消します。CSVから読み込んだ記録も、アプリで入力した記録も消えます。カテゴリ、集計タグ、繰り返しの設定は残ります。消したあとに受け渡しをすると、相手の端末からも消えます。</p>${n ? h`<button class="btn danger" data-a="clear-tx">${n.toLocaleString()}件をすべて消す</button>` : ''}${ui.cleared ? h`<button class="btn" data-a="unclear-tx">消した${ui.cleared.count.toLocaleString()}件を元に戻す</button><p class="sub" style="margin-top:8px">この画面を閉じたり読み込み直したりすると、元に戻せなくなります。</p>` : ''}</section>` : ''}`;
   },
   transfer() {
-    const n = S.dirtyCount(), sub = (t) => h`<p class="sub" style="margin:6px 0 12px">${t}</p>`;
+    const total = `いまの記録は${S.txs().length.toLocaleString()}件です。${S.dirtyCount() ? 'まだ保存していない変更があります（消した記録や、カテゴリの変更も含みます）。' : ''}`, sub = (t) => h`<p class="sub" style="margin:6px 0 12px">${t}</p>`;
     const pick = (i) => h`<label class="btn">ファイルを選ぶ<input type="file" accept=".json,application/json" data-i="${i}" hidden></label>`;
     const last = (t, l) => (t ? h`<br>${l}: ${when(t)}` : '');
     const note = h`<p class="sub">同じ記録を両方で直したときは、あとから直したほうが残ります。同じファイルを何度読み込んでも、二重にはなりません。</p>`;
     const auto = h`<section class="card"><h2>自動の書き出し</h2>${sub(S.isMac ? '選んだ間隔で、すべての記録を自動でファイルに書き出します。期限が来たあと、家計簿を開いたときに書き出します。変更がなければ書き出しません。' : '選んだ間隔で、家計簿を開いたときにお知らせを出します。「書き出す」を押すと、すべての記録をファイルにできます。変更がなければお知らせしません。')}${seg('freq', S.freq(), Object.entries(FREQ))}<p class="sub" style="margin-top:10px">この設定は、この${S.isMac ? 'Mac' : 'iPhone'}だけに使われます。</p></section>`;
     const old = S.backupTime() ? h`<section class="card"><h2>更新前の控え</h2>${sub(`${when(S.backupTime())}に、分類の持ち方をタグの形に変えました。その直前の記録を、控えとしてこの${S.isMac ? 'Mac' : 'iPhone'}のブラウザに残しています。`)}<button class="btn" data-a="save-old">控えをファイルにする</button></section>` : '';
     if (!S.isMac) return h`${head('保存と受け渡し', 'settings')}
-      <section class="card"><h2>ファイルに書き出す</h2>${sub(h`${n ? `まだ保存していない変更が${n}件あります。` : ''}すべての記録を1つのファイルにします。Macへ送るときは「AirDrop」、iPhoneに控えを残すときは「“ファイル”に保存」を選んでください。保存先は「このiPhone内」にします。「iCloud Drive」を選ぶと、記録がiCloudに送られます。${last(S.savedAt(), '最後に書き出した日時')}`)}<button class="btn pri" data-a="send">書き出す</button></section>
+      <section class="card"><h2>ファイルに書き出す</h2>${sub(h`${total}すべての記録を1つのファイルにします。Macへ送るときは「AirDrop」、iPhoneに控えを残すときは「“ファイル”に保存」を選んでください。保存先は「このiPhone内」にします。「iCloud Drive」を選ぶと、記録がiCloudに送られます。${last(S.savedAt(), '最後に書き出した日時')}`)}<button class="btn pri" data-a="send">書き出す</button></section>
       ${auto}
       <section class="card"><h2>ファイルを読み込む</h2>${sub('Macから届いたファイルも、このiPhoneで書き出したファイルも読み込めます。今の記録に合流します。AirDropで届いたファイルは「ファイル」アプリに保存してから選びます。')}${pick('pack')}</section>${old}${note}`;
     return h`${head('保存と受け渡し', 'settings')}
-      <section class="card"><h2>ファイルに保存</h2>${sub(h`${n ? `まだ保存していない変更が${n}件あります。` : ''}すべての記録を1つのファイル（家計簿-Mac-….json）にします。「書類」→「家計簿」→「保存した記録」フォルダに置いてください。途中でキャンセルしたときは、もう一度押してください。${last(S.savedAt(), '最後に保存した日時')}`)}<button class="btn pri" data-a="save-file">保存する</button></section>
+      <section class="card"><h2>ファイルに保存</h2>${sub(h`${total}すべての記録を1つのファイル（家計簿-Mac-….json）にします。「書類」→「家計簿」→「保存した記録」フォルダに置いてください。途中でキャンセルしたときは、もう一度押してください。${last(S.savedAt(), '最後に保存した日時')}`)}<button class="btn pri" data-a="save-file">保存する</button></section>
       ${auto}
       <section class="card"><h2>iPhoneへ送る</h2>${sub('共有の画面で「AirDrop」を選び、iPhoneに送ってください。保存したファイルをFinderからAirDropで送っても同じです。')}<button class="btn" data-a="send">iPhoneへ送る</button></section>
       <section class="card"><h2>ファイルを読み込む</h2>${sub('iPhoneから届いたファイルも、このMacで保存したファイルも読み込めます。今の記録に合流します。AirDropで届いたファイルは「ダウンロード」フォルダに入ります。')}${pick('pack')}</section>
@@ -713,6 +714,8 @@ const actions = {
     download(file);
   },
   'csv-tags': async () => { const { text, makes } = form.csv; for (const { make } of makes) if (!S.groups().some((g) => g.parent === make.parent && g.name === make.name)) await S.saveGroup({ ...make, cats: new Set() }); closeSheet(); render(true); previewCSV(text); },
+  'clear-tx': () => { const count = S.txs().length; confirmSheet('記録をすべて消しますか？', `いまの記録${count.toLocaleString()}件をすべて消します。カテゴリ、集計タグ、繰り返しの設定は残ります。`, 'すべて消す', async () => { const fn = await S.clearTxs(); ui.cleared = { fn, count }; ui.tidy.undo = ui.tidy.plan = null; render(); toast(`${count.toLocaleString()}件を消しました`); }); },
+  'unclear-tx': async () => { const { fn } = ui.cleared; ui.cleared = null; await fn(); render(); toast('元に戻しました'); },
   'undo-import': (d) => { const ids = S.txs().filter((t) => t.importId === d.id).map((t) => t.id); confirmSheet('読み込みを取り消しますか？', `読み込んだ${ids.length}件の記録を削除します。`, '取り消す', async () => { await S.remove(ids); render(); toast(`${ids.length}件を取り消しました`); }); },
 };
 async function run(name, data) { try { await actions[name]?.(data); } catch (e) { console.error(e); toast(e.message || '処理できませんでした'); } }
@@ -748,8 +751,9 @@ function previewCSV(text) {
   const p = (t) => (t ? h`<p style="margin-bottom:10px">${t}</p>` : '');
   const bad = r.unknown.length ? h`<h3 style="margin:14px 0 6px">今の構成にない名前</h3>${p(`次の名前を含む${r.unknownRows}件は読み込みません。CSVの名前を直すか、同じ名前のカテゴリや集計タグを作ってから、同じCSVをもう一度選ぶと、この分だけを追加できます。`)}<div class="rows unknown">${r.unknown.slice(0, 200).map((x) => h`<div class="row"><span class="mid"><span class="t">${x.name}</span><span class="s">${x.type}・最初は${x.line}行目</span></span><span class="amt num"><small>${x.count}件</small></span></div>`)}</div>${r.unknown.length > 200 ? p(`ほか${r.unknown.length - 200}種類`) : ''}` : '';
   const makes = r.unknown.filter((x) => x.make), mk = makes.length ? h`<div class="note" style="margin:0 0 12px">個別の集計タグ「${makes.map((x) => x.name).join('」「')}」がまだありません。<br><button class="btn sm" style="margin-top:8px" data-a="csv-tags">このタグを作って、もう一度確かめる</button></div>` : '';
-  const text1 = h`${p(h`CSV全体: ${r.all}件　合計 ${yen(r.allTotal)}`)}${r.added ? p(h`読み込む分: ${r.added}件　${r.from.replaceAll('-', '/')}〜${r.to.replaceAll('-', '/')}　合計 ${yen(r.total)}`) : ''}${p(r.duplicated ? `すでにある${r.duplicated}件は飛ばします。` : '')}${p(skip)}${p(r.blank ? `カテゴリが空の${r.blank}件は「未分類」になります。` : '')}${p(r.partial ? `${r.partial}件は、下の階層が空のまま読み込みます。` : '')}${r.added ? p('あとから取り消すこともできます。') : ''}${mk}${bad}`;
-  confirmSheet(r.added ? `${r.added}件を読み込みますか？` : '読み込める記録がありません', text1, r.added ? '読み込む' : '', async () => { await S.put(r.records); render(); toast(`${r.added}件を読み込みました`); });
+  const twice = L.sameContent(r.records, S.txs());
+  const text1 = h`${twice ? h`<p class="note warn">読み込む分のうち${twice.toLocaleString()}件は、日付・金額・お店・品目・メモが、いまの記録とすべて同じです。このまま読み込むと、同じ記録が二重に入るおそれがあります。入れ直すときは、先に「記録をすべて消す」を使ってください。</p>` : ''}${p(h`CSV全体: ${r.all}件　合計 ${yen(r.allTotal)}`)}${r.added ? p(h`読み込む分: ${r.added}件　${r.from.replaceAll('-', '/')}〜${r.to.replaceAll('-', '/')}　合計 ${yen(r.total)}`) : ''}${p(r.duplicated ? `すでにある${r.duplicated}件は飛ばします。` : '')}${p(skip)}${p(r.blank ? `カテゴリが空の${r.blank}件は「未分類」になります。` : '')}${p(r.partial ? `${r.partial}件は、下の階層が空のまま読み込みます。` : '')}${r.added ? p('あとから取り消すこともできます。') : ''}${mk}${bad}`;
+  confirmSheet(r.added ? `${r.added}件を読み込みますか？` : '読み込める記録がありません', text1, r.added ? '読み込む' : '', async () => { await S.put(r.records); ui.cleared = null; render(); toast(`${r.added}件を読み込みました`); });
   form.csv = { text, makes };
 }
 main.addEventListener('change', async (e) => {
