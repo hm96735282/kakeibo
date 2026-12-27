@@ -14,6 +14,7 @@ const curPeriod = () => L.periodOf(today());
 const ui = {
   period: null, year: null, hist: 'list', q: '', cat: '', day: null,
   an: 'cat', span: 'month', anCat: null, anGenre: null, limit: 300,
+  tidy: { step: 'list', q: '', max: 100, copied: new Set(), view: null, paste: '', plan: null, off: new Set(), pmax: 200, undo: null },
 };
 
 // ---------- アイコン ----------
@@ -107,7 +108,12 @@ const views = {
     return h`${head('設定')}<section class="card"><div class="rows">
       ${item('recurring', 'repeat', '繰り返し', '家賃や定額サービスの自動記録')}${item('categories', 'tag', 'カテゴリ', '大・中・小カテゴリの編集')}</div></section>
       <section class="card"><div class="rows"><label class="row"><span class="ico svg">${icon('cal')}</span><span class="mid"><span class="t">年の区切り</span><span class="s">分析の年の範囲</span></span><select class="inp" style="width:auto" data-i="yearType">${[['calendar', '暦年（1月〜12月）'], ['fiscal', '年度（4月〜翌3月）']].map(([v, l]) => h`<option value="${v}" ${(firstMonth() === 4) === (v === 'fiscal') && 'selected'}>${l}</option>`)}</select></label></div></section>
+      <section class="card"><div class="rows">${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
       <section class="card"><div class="rows">${item('csv', 'file', 'CSVの読み込み・書き出し', 'Zaimからの移行にも使えます')}${item('transfer', 'swap', '保存と受け渡し', `ファイルへの保存・読み込みと、${S.isMac ? 'iPhone' : 'Mac'}との受け渡し`)}</div></section>`;
+  },
+  tidy() {
+    const list = S.tidy(), u = ui.tidy, tabs = h`<div class="seg" role="group">${[['list', '1. 一覧を送る'], ['paste', '2. 整理案を反映']].map(([v, l]) => h`<button data-a="td-step" data-v="${v}" aria-pressed="${String(u.step === v)}">${l}</button>`)}</div>`;
+    return h`${head('Claudeで整理', 'settings')}${tabs}${u.step === 'paste' ? tidyPaste(list) : tidyList(list)}`;
   },
   csv() {
     const batches = new Map();
@@ -227,6 +233,58 @@ const analysis = {
     return h`${spanNav()}${gs.length ? h`<section class="card"><div class="rows">${gs.map((g) => h`<div class="row"><span class="mid"><span class="t">${g.key || 'お店の記入なし'}</span><span class="bar" style="display:block;--c:var(--c1)"><i style="width:${Math.max(0, L.percent(g.sum, base))}%"></i></span></span><span class="amt num">${yen(g.sum)}<small>${g.count}件</small></span></div>`)}</div></section>` : h`<p class="empty">この期間の記録はありません。</p>`}`;
   },
 };
+
+// ---------- Claudeで過去の記録を整理する ----------
+const tidyRow = (r) => [r.place, r.item].filter(Boolean).join('・');
+const tidyPath = (r) => S.pathOf(r.leaf).map((id) => S.node(id).name);
+const tidyShown = (list) => { const q = ui.tidy.q.trim().normalize('NFKC').toLowerCase(); return q ? list.rows.filter((r) => [r.place, r.item, ...tidyPath(r)].some((x) => x.normalize('NFKC').toLowerCase().includes(q))) : list.rows; };
+const tidyParts = (list) => { const out = new Set(list.out), rows = list.rows.filter((r) => !out.has(r.id)), n = list.size; return Array.from({ length: Math.ceil(rows.length / n) }, (_, i) => rows.slice(i * n, (i + 1) * n)); };
+const tidyPart = (list, i) => { const ps = tidyParts(list); return L.tidyText(ps[i], S.categories(), tidyPath, i + 1, ps.length); };
+function tidyList(list) {
+  const u = ui.tidy, sub = (t) => h`<p class="sub" style="margin:6px 0 12px">${t}</p>`;
+  const intro = h`<section class="card"><h2>一覧を作る</h2>${sub('お店・品目・今のカテゴリの組み合わせを、重複をまとめて一覧にします。金額・日付・メモは入れません。このアプリから自動で送ることはなく、内容を確かめてからご自分でコピーして貼り付けます。')}<button class="btn ${list ? '' : 'pri'}" data-a="td-make">${list ? '今の記録で作り直す' : '一覧を作る'}</button>${list ? h`<p class="sub" style="margin-top:10px">${when(list.time)}に作成。作り直すと、前の一覧への整理案は読み込めなくなります。</p>` : ''}</section>`;
+  if (!list) return intro;
+  if (!list.rows.length) return h`${intro}<p class="empty">お店か品目を書いた記録がありません。</p>`;
+  const out = new Set(list.out), rows = tidyShown(list), parts = tidyParts(list), on = rows.some((r) => !out.has(r.id));
+  return h`${intro}
+    <section class="card"><h2>送る内容を確かめる</h2>${sub(`${list.rows.length}行のうち${list.rows.length - out.size}行を送ります。知られたくない行は、押してチェックを外してください。`)}
+      <div class="filters"><input type="search" data-i="td-q" value="${u.q}" placeholder="お店・品目・カテゴリで探す" aria-label="一覧を探す"></div>
+      <div id="td-rows">${tidyRowsHtml(list, rows, out, on)}</div></section>
+    <section class="card"><h2>コピーして送る</h2>${sub('claude.aiで新しいチャットを開き、右上のおばけのアイコンでシークレットチャットにしてから、貼り付けて送ってください。シークレットチャットの内容も、Claude側に30日ほど保管されます。')}
+      ${field('1回の行数', h`<select data-i="td-size">${[100, 300, 500].map((n) => option(n, `${n}行ずつ`, list.size))}</select>`)}
+      ${parts.length ? h`<div class="rows">${parts.map((p, i) => h`<div class="row td-part"><span class="mid"><span class="t">${parts.length > 1 ? `${i + 1}回目` : '全部'}（${p.length}行）</span><span class="s">${p[0].id}〜${p.at(-1).id}${u.copied.has(i) ? '　コピー済み' : ''}</span></span><button class="btn sm" data-a="td-view" data-i="${i}">${u.view === i ? '閉じる' : '全文を見る'}</button><button class="btn sm pri" data-a="td-copy" data-i="${i}">コピー</button></div>${u.view === i ? h`<pre class="td-text" tabindex="0">${tidyPart(list, i)}</pre>` : ''}`)}</div>` : h`<p class="sub">送る行がありません。</p>`}</section>`;
+}
+const tidyRowsHtml = (list, rows, out, on) => h`<div class="pick-bar"><button class="btn sm" data-a="td-all">${`${ui.tidy.q.trim() ? '見つかった' : 'すべての'}${rows.length}行を${on ? '外す' : '入れる'}`}</button></div>
+  <div class="rows">${rows.slice(0, ui.tidy.max).map((r) => h`<button class="row pick" data-a="td-row" data-id="${r.id}" role="checkbox" aria-checked="${String(!out.has(r.id))}"><span class="ck" aria-hidden="true"></span><span class="mid"><span class="t">${tidyRow(r)}</span><span class="s">${r.id}　${tidyPath(r).join(' › ') || '未分類'}</span></span></button>`)}</div>
+  ${rows.length > ui.tidy.max ? h`<button class="btn sm" style="margin-top:10px" data-a="td-more">さらに表示（残り${rows.length - ui.tidy.max}行）</button>` : ''}`;
+function drawTidyRows() { const list = S.tidy(), rows = tidyShown(list), out = new Set(list.out); $('#td-rows').innerHTML = tidyRowsHtml(list, rows, out, rows.some((r) => !out.has(r.id))); }
+// 貼り付けた整理案を、今の記録と突き合わせる
+function tidyPlan(list, text) {
+  const { rows, bad } = L.parseTidy(text), by = new Map(list.rows.map((r) => [r.id, r])), out = new Set(list.out), match = S.tidyMatches(), plan = []; let same = 0;
+  for (const [id, path] of rows) {
+    const r = by.get(id), line = `${id} | ${path.join(' | ')}`;
+    if (!r || out.has(id)) { bad.push([line, r ? '送る内容から外した行です' : 'この一覧にない番号です']); continue; }
+    const to = L.findPath(S.categories(), path), now = S.pathOf(r.leaf), ids = match(r);
+    if (!to.missing.length && to.ids.join() === now.join()) { same++; continue; }
+    if (!ids.length) { bad.push([line, '当てはまる記録が今はありません']); continue; }
+    plan.push({ id, r, ids, from: tidyPath(r), names: [...to.names, ...to.missing], fresh: to.missing.length });
+  }
+  return { rows: plan, bad, same };
+}
+function tidyPaste(list) {
+  const u = ui.tidy, p = u.plan, sub = (t) => h`<p class="sub" style="margin:6px 0 12px">${t}</p>`;
+  const undo = u.undo ? h`<section class="card"><h2>直前の反映</h2>${sub(`${u.undo.count}件の記録のカテゴリを変えました。この画面を閉じたり読み込み直したりすると、元に戻せなくなります。`)}<button class="btn" data-a="td-undo">元に戻す</button></section>` : '';
+  if (!list) return h`${undo}<p class="empty">先に「1. 一覧を送る」で一覧を作ってください。</p>`;
+  const box = h`<section class="card"><h2>返ってきた整理案を貼り付ける</h2>${sub('何回かに分けたときは、1回分ずつでも、続けて貼り付けてもかまいません。まだ何も変わりません。')}<textarea class="td-in" data-i="td-paste" rows="7" placeholder="${`${list.rows[0]?.id || 'A1'} | 食費 | カフェ | -`}" aria-label="整理案">${u.paste}</textarea><button class="btn pri" data-a="td-read" style="margin-top:12px">内容を確かめる</button></section>`;
+  if (!p) return h`${undo}${box}`;
+  const on = p.rows.filter((x) => !u.off.has(x.id)), count = on.reduce((n, x) => n + x.ids.length, 0), fresh = [...new Set(on.filter((x) => x.fresh).map((x) => x.names.join(' › ')))];
+  return h`${undo}${box}<section class="card"><h2>変更の確認</h2>${sub(`${p.rows.length}行の変更があります。${p.same ? `今と同じ${p.same}行は省きました。` : ''}反映しない行は、押してチェックを外してください。`)}
+    ${fresh.length ? h`<p class="note">新しく作るカテゴリ: ${fresh.join('、')}</p>` : ''}
+    ${p.bad.length ? h`<details class="td-bad"><summary>読み込めなかった${p.bad.length}行</summary>${p.bad.slice(0, 200).map(([l, why]) => h`<p><b>${why}</b><br>${l.slice(0, 120)}</p>`)}</details>` : ''}
+    ${p.rows.length ? h`<div class="pick-bar"><button class="btn sm" data-a="td-planall">${on.length ? 'すべて外す' : 'すべて入れる'}</button></div><div class="rows">${p.rows.slice(0, u.pmax).map((x) => h`<button class="row pick" data-a="td-plan" data-id="${x.id}" role="checkbox" aria-checked="${String(!u.off.has(x.id))}"><span class="ck" aria-hidden="true"></span><span class="mid"><span class="t">${tidyRow(x.r)}</span><span class="s">${x.from.join(' › ') || '未分類'}</span><span class="to">→ ${x.names.join(' › ')}${x.fresh ? '（新規）' : ''}</span></span><span class="amt num"><small>${x.ids.length}件</small></span></button>`)}</div>
+    ${p.rows.length > u.pmax ? h`<button class="btn sm" style="margin-top:10px" data-a="td-pmore">さらに表示（残り${p.rows.length - u.pmax}行）</button>` : ''}
+    <button class="btn pri" style="margin-top:14px" data-a="td-apply" ${!count && 'disabled'}>選んだ${on.length}行（記録${count}件）を反映する</button>` : ''}</section>`;
+}
 
 // ---------- シート（入力・編集） ----------
 let form = null; // { kind, ... }
@@ -413,6 +471,8 @@ const packFile = () => {
   return { pack, file: new File([pack.text], `家計簿-${S.isMac ? 'Mac' : 'iPhone'}-${today()}-${two(t.getHours())}${two(t.getMinutes())}.json`, { type: 'application/json' }) };
 };
 const go = (p) => { if (location.hash === `#/${p}`) render(); else location.hash = `#/${p}`; };
+// 送る行を変えたら、分け方も変わるのでコピー済みの印を消す
+async function tidyOut(list, out) { await S.setTidy({ ...list, out: [...out] }); ui.tidy.copied.clear(); ui.tidy.view = null; render(true); }
 const actions = {
   add: (d) => openSheet(blankTx({ ...(d.d && { date: d.d }) })),
   edit: (d) => { const t = S.txs().find((x) => x.id === d.id); if (t) openSheet(toForm('tx', t)); },
@@ -507,6 +567,39 @@ const actions = {
   'rec-edit': (d) => openSheet(toForm('rec', S.recurring().find((r) => r.id === d.id))),
   'del-rec': () => { const id = form.id; confirmSheet('繰り返しを削除しますか？', 'これまでに記録された分は残ります。', '削除する', async () => { await S.remove([id]); render(); }); },
   // CSV
+  'td-step': (d) => { ui.tidy.step = d.v; render(true); },
+  'td-make': async () => {
+    const old = S.tidy(), make = async () => {
+      const serial = String.fromCharCode(65 + ((old ? old.serial.charCodeAt(0) - 64 : 0) % 26));
+      await S.setTidy({ serial, time: Date.now(), size: old?.size || 300, rows: L.tidyRows(S.txs(), serial), out: [] });
+      Object.assign(ui.tidy, { copied: new Set(), view: null, plan: null, max: 100, q: '' }); render(true);
+    };
+    if (old) confirmSheet('一覧を作り直しますか？', '前の一覧への整理案は読み込めなくなります。外した行の選択も元に戻ります。', '作り直す', make); else await make();
+  },
+  'td-row': async (d) => { const l = S.tidy(), out = new Set(l.out); out.has(d.id) ? out.delete(d.id) : out.add(d.id); await tidyOut(l, out); },
+  'td-all': async () => { const l = S.tidy(), out = new Set(l.out), rows = tidyShown(l), on = rows.some((r) => !out.has(r.id)); rows.forEach((r) => (on ? out.add(r.id) : out.delete(r.id))); await tidyOut(l, out); },
+  'td-more': () => { ui.tidy.max += 500; drawTidyRows(); },
+  'td-view': (d) => { ui.tidy.view = ui.tidy.view === Number(d.i) ? null : Number(d.i); render(true); },
+  'td-copy': async (d) => {
+    try { await navigator.clipboard.writeText(tidyPart(S.tidy(), Number(d.i))); } catch { ui.tidy.view = Number(d.i); render(true); return toast('コピーできませんでした。表示した全文を選んでコピーしてください'); }
+    ui.tidy.copied.add(Number(d.i)); render(true); toast('コピーしました。シークレットチャットに貼り付けてください');
+  },
+  'td-read': () => {
+    const u = ui.tidy; if (!u.paste.trim()) return toast('整理案を貼り付けてください');
+    u.plan = tidyPlan(S.tidy(), u.paste); u.off = new Set(); u.pmax = 200; render(true);
+    if (!u.plan.rows.length) toast(u.plan.same ? '今のカテゴリと同じで、変更はありません' : '読み込める行がありません');
+  },
+  'td-plan': (d) => { const o = ui.tidy.off; o.has(d.id) ? o.delete(d.id) : o.add(d.id); render(true); },
+  'td-planall': () => { const { off, plan } = ui.tidy, on = plan.rows.some((x) => !off.has(x.id)); plan.rows.forEach((x) => (on ? off.add(x.id) : off.delete(x.id))); render(true); },
+  'td-pmore': () => { ui.tidy.pmax += 500; render(true); },
+  'td-apply': async () => {
+    // 確かめたあとに記録が変わっていることがあるので、今の記録で突き合わせ直す
+    const u = ui.tidy, rows = tidyPlan(S.tidy(), u.paste).rows.filter((x) => !u.off.has(x.id)), count = rows.reduce((n, x) => n + x.ids.length, 0);
+    if (!count) return toast('反映する行がありません');
+    const fn = await S.applyTidy(rows.map((x) => ({ ids: x.ids, path: x.names })));
+    Object.assign(u, { undo: { fn, count }, plan: null, paste: '' }); render(); toast(`${count}件の記録のカテゴリを変えました`);
+  },
+  'td-undo': async () => { const { fn } = ui.tidy.undo; ui.tidy.undo = null; await fn(); render(true); toast('元に戻しました'); },
   export: async () => {
     const name = `kakeibo-${today()}.csv`, file = new File([L.exportCSV(S.txs(), S.catMap())], name, { type: 'text/csv' });
     if (touch && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }).catch(() => {}); return; }
@@ -536,11 +629,14 @@ sheet.addEventListener('change', (e) => {
   const t = S.txs().find((x) => x.place === e.target.value.trim());
   if (t) { form.categoryId = t.categoryId; form.genreId = t.genreId; form.subId = t.subId; drawSheet(); }
 });
-main.addEventListener('input', (e) => { if (e.target.dataset.i === 'q') { ui.q = e.target.value; ui.limit = 300; $('#hist').innerHTML = histBody(); } });
+main.addEventListener('input', (e) => { if (e.target.dataset.i === 'q') { ui.q = e.target.value; ui.limit = 300; $('#hist').innerHTML = histBody(); }
+  if (e.target.dataset.i === 'td-q') { ui.tidy.q = e.target.value; ui.tidy.max = 100; drawTidyRows(); }
+  if (e.target.dataset.i === 'td-paste') { ui.tidy.paste = e.target.value; } });
 main.addEventListener('change', async (e) => {
   const el = e.target, k = el.dataset.i;
   try {
     if (k === 'cat') { ui[k] = el.value; $('#hist').innerHTML = histBody(); }
+    if (k === 'td-size') { await S.setTidy({ ...S.tidy(), size: Number(el.value) }); ui.tidy.copied.clear(); ui.tidy.view = null; render(true); }
     if (k === 'yearType') { await S.setSetting('yearType', el.value); ui.year = L.yearOf(ui.period, firstMonth()); render(true); toast(`年の区切りを「${firstMonth() === 1 ? '暦年' : '年度'}」にしました`); }
     if (k === 'pack' && el.files[0]) {
       const text = await el.files[0].text(); el.value = '';
@@ -596,7 +692,7 @@ function render(keep) {
   scrollTo(0, keep === true ? y : 0);
 }
 addEventListener('hashchange', () => { if (!ui.period) return; if (route() !== 'analysis') ui.anCat = ui.anGenre = null; closeSheet(); render(); });
-const typing = () => main.contains(document.activeElement) && document.activeElement.matches('input,select');
+const typing = () => main.contains(document.activeElement) && document.activeElement.matches('input,select,textarea');
 S.subscribe((what) => {
   if (what === 'data') { if (!typing()) render(true); }
   else document.querySelectorAll('.sync').forEach((el) => { el.outerHTML = syncPill(); });

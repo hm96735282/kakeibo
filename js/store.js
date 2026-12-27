@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { exportDue, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, today, upgrade, unpackRecords } from './lib.js';
+import { exportDue, findPath, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
@@ -130,7 +130,9 @@ const tagRec = (id, data) => ({ id, kind: 'tag', data: { ...recs.get(id).data, .
 async function change(list) {
   const old = list.map(({ id, kind, data }) => { const r = recs.get(id); return r ? { id, kind, data: r.data, deleted: r.deleted } : { id, kind, data, deleted: true }; });
   await put(list);
-  return () => put(old);
+  // 変更したあとに直した記録は、元に戻すときに巻き込まない
+  const at = new Map(list.map(({ id }) => [id, recs.get(id)?.updatedAt]));
+  return () => put(old.filter(({ id }) => recs.get(id)?.updatedAt === at.get(id)));
 }
 // 記録ごとに移し先を選んだものだけは、記録のタグを付け替える。picks: 記録のID → [大, 中, 小カテゴリ]
 const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map(([id, tags]) => ({ id, kind: 'tx', data: { ...recs.get(id).data, tags: tags.filter(Boolean) } }));
@@ -148,6 +150,35 @@ export function relocate(id, { under, into, keepKids }, picks) {
   else if (into) merge(n, node(into), keepKids);
   else { const drop = (x) => { list.set(x.id, { ...tagRec(x.id), deleted: true }); x.kids.forEach(drop); }; drop(n); }
   return change([...list.values(), ...retag(picks)]);
+}
+// ---------- Claudeで過去の記録を整理する ----------
+// 番号と記録の対応は、この端末の中だけに置く。保存や受け渡しのファイルには入れない
+export const tidy = () => meta.tidy;
+export const setTidy = (v) => inOrder(async () => { await write((s, m) => m.put(v, 'tidy')); meta.tidy = v; });
+export const pathOf = (leaf) => Object.values(view().classify(leaf ? [leaf] : [])).filter(Boolean);
+// 一覧の行に当たる今の記録。一覧を作ったあとにカテゴリを移していても、今の場所に読み替えて探す
+export function tidyMatches() {
+  const m = new Map();
+  for (const t of txs()) { const k = tidyKey(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t.id); }
+  return (r) => m.get(tidyKey({ place: r.place, item: r.item, categoryId: pathOf(r.leaf).at(-1) })) || [];
+}
+// changes: [{ ids: 記録のID, path: [大, 中, 小の名前] }]。ないカテゴリは作り、記録のタグと合わせて1回で書き込む
+export function applyTidy(changes) {
+  const made = new Map(), picks = new Map();
+  const cats = categories().map((c) => ({ ...c, genres: c.genres.map((g) => ({ ...g, subs: [...g.subs] })) }));
+  const next = (kids) => Math.max(-1, ...kids.map((x) => recs.get(x.id)?.data.order ?? made.get(x.id)?.data.order ?? 0)) + 1;
+  for (const { ids, path } of changes) {
+    const { ids: got, missing } = findPath(cats, path);
+    for (const name of missing) {
+      const id = `g-${uid()}`, level = got.length, up = level === 0 ? null : level === 1 ? cats.find((c) => c.id === got[0]) : cats.find((c) => c.id === got[0]).genres.find((g) => g.id === got[1]);
+      const kids = level === 0 ? cats : level === 1 ? up.genres : up.subs, order = next(kids);
+      made.set(id, { id, kind: 'tag', data: level ? { name, parent: up.id, order } : { type: 'payment', name, icon: '🏷️', color: (cats.length % 8) + 1, hidden: false, order, parent: null } });
+      kids.push(level === 0 ? { id, name, genres: [] } : level === 1 ? { id, name, subs: [] } : { id, name });
+      got.push(id);
+    }
+    ids.forEach((id) => picks.set(id, got));
+  }
+  return change([...made.values(), ...retag(picks)]);
 }
 export async function runRecurring() {
   const news = generateRecurring(recurring(), exists, today());

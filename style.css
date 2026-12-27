@@ -199,3 +199,6 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .pick-to>div{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
 .pick-to select{flex:1;min-width:0;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:0 8px;font-size:16px}
 .chips.subs{padding-left:10px;border-left:3px solid var(--accent)}
+.td-in{width:100%;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px;font-size:16px;line-height:1.5;resize:vertical}
+.td-text{max-height:50vh;overflow:auto;margin:0 0 10px;padding:12px;border-radius:12px;background:var(--sunken);font-size:.8rem;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+.td-bad{margin:10px 0;font-size:.88rem}.td-bad summary{cursor:pointer;color:var(--warn);font-weight:600}.td-bad p{margin:8px 0;overflow-wrap:anywhere}
