@@ -263,6 +263,19 @@ export function exportCSV(tx, cats, groups = []) {
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
+// 用意した構成に入れ替える変更を作る。記録・繰り返し・今のカテゴリと集計タグは削除にする（受け渡し先にも伝わる）
+// 車1台ずつのように自分で作った個別の集計タグは、同じ名前の親がある場合だけ、その下に残す
+export function templateChanges(template, now) {
+  const ids = new Set(template.map((r) => r.id)), live = [...now].filter((r) => !r.deleted), tags = new Map(live.filter((r) => r.kind === 'tag').map((r) => [r.id, r.data]));
+  const groups = template.filter((r) => r.data.group), kept = [];
+  const gone = live.filter((r) => ['tx', 'recurring', 'tag'].includes(r.kind) && !ids.has(r.id)).map((r) => {
+    const top = r.data.group && !r.data.into && groups.find((g) => !g.data.parent && g.data.name === tags.get(r.data.parent)?.name);
+    if (!top || groups.some((g) => g.data.name === r.data.name)) return { ...r, updatedAt: undefined, deleted: true };
+    kept.push(r.data.name);
+    return { id: r.id, kind: 'tag', data: { ...r.data, parent: top.id, order: 100 + (r.data.order ?? 0) } };
+  });
+  return { list: [...template, ...gone], kept };
+}
 export function hash(s) {
   let a = 0xdeadbeef, b = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) {
@@ -274,34 +287,24 @@ export function hash(s) {
   return (b >>> 0).toString(16).padStart(8, '0') + (a >>> 0).toString(16).padStart(8, '0');
 }
 // CSVを取り込み用のレコードに変換する。同じ行は同じIDになるので、二重に取り込まれない。
+// カテゴリと集計タグは、今あるものと名前で対応づける。ない名前の行は取り込まず、unknown に名前ごとにまとめて返す
 export function importCSV(text, { cats, exists, uid, groups = [] }) {
   const rows = parseCSV(text), head = (rows.shift() || []).map((h) => h.trim());
   const col = (n) => head.indexOf(n);
   if (col('日付') < 0 || col('支出') < 0) throw new Error('「日付」と「支出」の列が見つかりません。ZaimのCSV、またはこのアプリで書き出したCSVを選んでください。');
-  const out = [], catRecs = new Map(), importId = uid();
-  const res = { records: out, added: 0, duplicated: 0, ignored: 0, skipped: [], importId };
-  const C = [...cats.values()].map((c) => ({ ...c, genres: (c.genres || []).map((g) => ({ ...g, subs: [...(g.subs || [])] })) }));
-  const tagIds = new Map(groups.map((g) => [g.name, g.id])), newTags = [];
-  const findTag = (text) => {
-    const [name, kid] = text.split('>').map((x) => x.trim()), get = (n, parent) => {
-      if (!tagIds.has(n)) { const id = `t-${uid()}`; tagIds.set(n, id); newTags.push({ id, kind: 'tag', data: { name: n, group: true, order: groups.length + newTags.length, parent } }); }
-      return tagIds.get(n);
-    }, top = get(name, null);
-    return kid ? get(kid, top) : top;
+  const out = [], unknown = new Map(), importId = uid();
+  const res = { records: out, all: 0, allTotal: 0, added: 0, duplicated: 0, ignored: 0, skipped: [], unknown: [], unknownRows: 0, blank: 0, partial: 0, total: 0, from: '', to: '', importId };
+  const find = (kids, name) => (kids || []).find((x) => plain(x.name) === plain(name)), over = new Map(groups.map((g) => [g.id, g.parent]));
+  // 見つからない名前があれば null
+  const findCat = (names) => {
+    const c = find([...cats.values()], names[0]), g = names[1] && find(c?.genres, names[1]), u = names[2] && find(g?.subs, names[2]);
+    if (!c || (names[1] && !g) || (names[2] && !u)) return null;
+    return [c, g, u].filter(Boolean);
   };
-  const findCat = (name, genre, sub) => {
-    if (!name) return {};
-    let c = C.find((x) => x.name === name);
-    if (!c) {
-      const n = C.length;
-      c = { id: `cat-${uid()}`, type: 'payment', name, icon: '🏷️', color: (n % 8) + 1, order: n, genres: [] };
-      C.push(c); catRecs.set(c.id, c);
-    }
-    let g = genre && c.genres.find((x) => x.name === genre);
-    if (genre && !g) { g = { id: `g-${uid()}`, name: genre, subs: [] }; c.genres.push(g); catRecs.set(c.id, c); }
-    let u = g && sub && g.subs.find((x) => x.name === sub);
-    if (g && sub && !u) { u = { id: `g-${uid()}`, name: sub }; g.subs.push(u); catRecs.set(c.id, c); }
-    return { categoryId: c.id, genreId: g ? g.id : null, subId: u ? u.id : null };
+  const findTag = (text) => {
+    const [name, kid] = text.split(/[>＞›]/).map((x) => x.trim());
+    const top = find(kid ? groups.filter((g) => !g.parent) : groups, name);
+    return kid ? find(groups.filter((g) => top && g.parent === top.id), kid) : top;
   };
   const seen = new Map();
   rows.forEach((r, i) => {
@@ -323,14 +326,27 @@ export function importCSV(text, { cats, exists, uid, groups = [] }) {
       seen.set(h, n + 1);
       id = `csv-${h}-${n}`;
     }
+    res.all++; res.allTotal += Math.round(amount);
     if (exists(id)) { res.duplicated++; return; }
+    const names = [v('カテゴリ'), v('カテゴリの内訳'), v('小カテゴリ')], path = names.some(Boolean) ? findCat(names) : [];
+    const marks = v('集計タグ').split(/[;；]/).map((x) => x.trim()).filter(Boolean).map((name) => ({ name, tag: findTag(name) }));
+    const bad = [...(path ? [] : [['カテゴリ', names.map((x) => x || '（空）').join(' > ').replace(/( > （空）)+$/, '')]]), ...marks.filter((m) => !m.tag).map((m) => ['集計タグ', m.name])];
+    if (bad.length) {
+      res.unknownRows++;
+      for (const [type, name] of bad) { const k = `${type}\u0001${name}`, x = unknown.get(k) || { type, name, count: 0, line }; x.count++; unknown.set(k, x); }
+      return;
+    }
+    const [c, g, u] = path;
+    if (!c) res.blank++; else if ((u ? [] : g ? g.subs : c.genres)?.length) res.partial++;
+    // カテゴリから自動で付く集計タグは、記録には直接付けない
+    const auto = new Set(path.flatMap((x) => x.marks || []).flatMap((x) => [x, over.get(x)]));
+    res.total += Math.round(amount); if (!res.from || date < res.from) res.from = date; if (date > res.to) res.to = date;
     out.push({ id, kind: 'tx', data: {
-      type: 'payment', date, amount: Math.round(amount), ...findCat(v('カテゴリ'), v('カテゴリの内訳'), v('小カテゴリ')), own: v('集計タグ').split(';').map((x) => x.trim()).filter(Boolean).map(findTag),
+      type: 'payment', date, amount: Math.round(amount), categoryId: c?.id || null, genreId: g?.id || null, subId: u?.id || null, own: [...new Set(marks.map((m) => m.tag.id))].filter((x) => !auto.has(x)),
       item: v('品目'), memo: v('メモ'), place: v('お店'), excluded: v('集計の設定').includes('含めない'), ...({ あり: { refund: 'wait' }, 済み: { refund: 'done' } }[v('払い戻し')]), importId, createdAt: Date.now() - i } });
     res.added++;
   });
-  out.unshift(...newTags);
-  for (const c of catRecs.values()) { const { id, ...data } = c; out.unshift({ id, kind: 'category', data }); }
+  res.unknown = [...unknown.values()].sort((a, b) => b.count - a.count);
   return res;
 }
 

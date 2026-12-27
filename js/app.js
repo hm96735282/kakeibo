@@ -76,9 +76,10 @@ function txGroups(list) {
 // ---------- 画面 ----------
 const views = {
   home() {
+    const start = S.needsSwitch() ? h`<section class="card"><h2>新しいカテゴリの構成ができました</h2><p class="sub" style="margin:6px 0 12px">いまの記録をファイルに保存してから、新しい構成で始められます。操作するまで、いまの記録は変わりません。</p><button class="btn pri" data-a="go" data-v="switch">内容を見る</button></section>` : '';
     const range = L.periodRange(ui.period), tx = L.inRange(S.txs(), range), s = L.spent(tx);
     const cats = L.groupSum(tx, (t) => t.categoryId);
-    return h`${head('ホーム')}${periodNav()}<div class="grid2"><div>
+    return h`${head('ホーム')}${start}${periodNav()}<div class="grid2"><div>
       <section class="card hero"><p class="sub">支出</p><p class="big num">${yen(s)}</p></section>
       <section class="card"><header><h2>${Number(ui.period.slice(5))}月の支出</h2><a href="#/analysis">分析</a></header>${cats.length ? h`${catDonut(cats, '支出', s)}<div class="legend-rows">${legendRows(cats)}</div>` : h`<p class="sub">この月の支出はまだありません。</p>`}</section>
       </div><div>
@@ -111,7 +112,7 @@ const views = {
     return h`${head('設定')}<section class="card"><div class="rows">
       ${item('recurring', 'repeat', '繰り返し', '家賃や定額サービスの自動記録')}${item('categories', 'tag', 'カテゴリ', '大・中・小カテゴリの編集')}${item('marks', 'tag', '集計タグ', 'カテゴリとは別に、横断して集計する')}</div></section>
       <section class="card"><div class="rows"><label class="row"><span class="ico svg">${icon('cal')}</span><span class="mid"><span class="t">年の区切り</span><span class="s">分析の年の範囲</span></span><select class="inp" style="width:auto" data-i="yearType">${[['calendar', '暦年（1月〜12月）'], ['fiscal', '年度（4月〜翌3月）']].map(([v, l]) => h`<option value="${v}" ${(firstMonth() === 4) === (v === 'fiscal') && 'selected'}>${l}</option>`)}</select></label></div></section>
-      <section class="card"><div class="rows">${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
+      ${S.needsSwitch() ? h`<section class="card"><div class="rows">${item('switch', 'tag', '新しいカテゴリの構成で始める', '1度だけの操作です')}</div></section>` : ''}<section class="card"><div class="rows">${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
       <section class="card"><div class="rows">${item('csv', 'file', 'CSVの読み込み・書き出し', 'Zaimからの移行にも使えます')}${item('transfer', 'swap', '保存と受け渡し', `ファイルへの保存・読み込みと、${S.isMac ? 'iPhone' : 'Mac'}との受け渡し`)}</div></section>`;
   },
   marks() {
@@ -124,10 +125,22 @@ const views = {
     const list = S.tidy(), u = ui.tidy, tabs = h`<div class="seg" role="group">${[['list', '1. 一覧を送る'], ['paste', '2. 整理案を反映']].map(([v, l]) => h`<button data-a="td-step" data-v="${v}" aria-pressed="${String(u.step === v)}">${l}</button>`)}</div>`;
     return h`${head('Claudeで整理', 'settings')}${tabs}${u.step === 'paste' ? tidyPaste(list) : tidyList(list)}`;
   },
+  switch() {
+    const tpl = ui.tpl, sub = (t) => h`<p class="sub" style="margin:6px 0 12px">${t}</p>`, top = head('新しいカテゴリの構成で始める', 'settings');
+    if (!tpl) { S.template().then((t) => { ui.tpl = t; if (route() === 'switch') render(true); }).catch(() => toast('構成を読み込めませんでした。開き直してください')); return h`${top}<p class="sub">読み込んでいます…</p>`; }
+    const v = L.tagView(new Map(tpl.map((r) => [r.id, r.data]))), txs = S.txs(), typed = txs.filter((t) => !t.importId).length, { kept } = S.switchPlan(tpl), ready = swReady();
+    if (!S.needsSwitch()) return h`${top}<section class="card"><h2>新しい構成になっています</h2>${sub('新しい構成に合わせて書き直したCSVは、「CSVの読み込み・書き出し」から読み込めます。')}<button class="btn pri" data-a="go" data-v="csv">CSVを読み込む</button></section>`;
+    return h`${top}<p class="note">いまの記録・繰り返し・カテゴリ・集計タグを消して、下の構成を新しく用意します。過去の記録は、新しい構成に合わせて書き直したCSVから読み込みます。</p>
+      <section class="card"><h2>1. いまの内容をファイルに保存する</h2>${sub(`記録${txs.length}件、繰り返し${S.recurring().length}件をすべて保存します。${S.isMac ? '保存したファイルは「保存した記録」フォルダに置いてください。' : '「“ファイル”に保存」で「このiPhone内」を選ぶか、AirDropでMacに送ってください。'}`)}<button class="btn ${ready ? '' : 'pri'}" data-a="sw-save">保存する</button>${ready ? h`<span class="sub" style="margin-left:10px">保存しました</span>` : ''}
+      ${typed ? h`<p class="note" style="margin:14px 0 0">このうち${typed}件は、CSVからではなくアプリで入力した記録です。以前のZaimのCSVには入っていません。残したい場合は、先にこのアプリからCSVを書き出し、それを書き直してください。</p><button class="btn sm" data-a="export">CSVを書き出す</button>` : ''}</section>
+      <section class="card"><h2>2. 新しい構成で始める</h2>${sub(h`${ready ? '保存したファイルがあることを確かめてから押してください。' : '先に「保存する」を押すと、進めるようになります。'}${kept.length ? `自分で作った個別のタグ（${kept.join('・')}）は、新しい構成でも残します。` : ''}`)}<button class="btn danger" data-a="sw-go" ${!ready && 'disabled'}>この構成で始める</button></section>
+      <section class="card"><header><h2>用意した構成</h2></header><div class="rows">${v.cats.map((c) => h`<div class="row">${catIcon(c)}<span class="mid"><span class="t">${c.name}</span><span class="s wrap">${c.genres.map((g) => (g.subs.length ? `${g.name}（${g.subs.map((x) => x.name).join('、')}）` : g.name)).join('、')}</span></span></div>`)}</div></section>
+      <section class="card"><header><h2>集計タグ</h2></header><div class="rows">${v.groups.map((g) => h`<div class="row ${g.parent ? 'kid' : ''}"><span class="mid"><span class="t">#${g.name}</span><span class="s wrap">${[...v.nodes.values()].filter((n) => n.marks?.includes(g.id)).map((n) => n.path.map((id) => v.nodes.get(id).name).join(' › ')).join('、')}</span></span></div>`)}</div></section>`;
+  },
   csv() {
     const batches = new Map();
     for (const t of S.txs()) if (t.importId) batches.set(t.importId, (batches.get(t.importId) || 0) + 1);
-    return h`${head('CSV', 'settings')}<section class="card"><h2>読み込む</h2><p class="sub" style="margin:6px 0 12px">Zaimのファイル出力、またはこのアプリで書き出したCSVを選んでください。足りないカテゴリは自動で追加します。取り込むのは支出だけです。同じ行は二重に取り込みません。</p><label class="btn pri">ファイルを選ぶ<input type="file" accept=".csv,text/csv,text/plain" data-i="csv" hidden></label></section>
+    return h`${head('CSV', 'settings')}${S.needsSwitch() ? h`<p class="note">新しい構成に合わせて書き直したCSVは、先に<a href="#/switch">新しいカテゴリの構成で始める</a>と読み込めます。</p>` : ''}<section class="card"><h2>読み込む</h2><p class="sub" style="margin:6px 0 12px">このアプリで書き出したCSVか、Zaimのファイル出力を選んでください。カテゴリと集計タグは、今あるものと名前で対応づけます。今の構成にない名前の行は読み込まず、一覧でお知らせします。取り込むのは支出だけです。同じ行は二重に取り込みません。</p><label class="btn pri">ファイルを選ぶ<input type="file" accept=".csv,text/csv,text/plain" data-i="csv" hidden></label></section>
       ${batches.size ? h`<section class="card"><h2>読み込みの取り消し</h2><div class="rows" style="margin-top:8px">${[...batches].map(([id, n]) => h`<div class="row"><span class="mid">${n}件の読み込み</span><button class="btn sm danger" data-a="undo-import" data-id="${id}">取り消す</button></div>`)}</div></section>` : ''}
       <section class="card"><h2>書き出す</h2><p class="sub" style="margin:6px 0 12px">すべての記録（${S.txs().length}件）をCSVにします。ExcelやNumbersで開けます。</p><button class="btn" data-a="export">CSVを書き出す</button></section>`;
   },
@@ -445,10 +458,12 @@ const sheets = {
       <p class="sub" style="margin-top:12px">${keeps ? '移し先に同じ名前のカテゴリがあるときは、1つにまとめます。' : ''}${stays ? 'これまでの記録も、新しい場所で表示・集計します。' : `「${n.name}」はカテゴリの一覧から消えます。`}${kids && !keeps ? `中にある${down}も消えます。` : ''}</p>${f.count ? pickList(f) : ''}`,
     h`<div class="sh-foot"><button class="btn" data-a="close">やめる</button><button class="btn pri" data-a="shift-do">${stays ? '移動する' : f.level === 1 && to ? '統合して削除' : f.count ? 'まとめて削除' : '削除する'}</button></div>`, '');
   },
-  confirm(f) { return h`<div class="sh-body" style="padding-top:calc(env(safe-area-inset-top) + 24px)"><h2 style="font-size:1.1rem">${f.title}</h2><p style="margin-top:10px">${f.text}</p></div><div class="sh-foot"><button class="btn" data-a="close">やめる</button><button class="btn pri" data-a="confirm-yes">${f.yes}</button></div>`; },
+  confirm(f) { return h`<div class="sh-body" style="padding-top:calc(env(safe-area-inset-top) + 24px)"><h2 style="font-size:1.1rem">${f.title}</h2><div style="margin-top:10px">${f.text}</div></div><div class="sh-foot"><button class="btn" data-a="close">${f.yes ? 'やめる' : '閉じる'}</button>${f.yes ? h`<button class="btn pri" data-a="confirm-yes">${f.yes}</button>` : ''}</div>`; },
 };
 // カテゴリを使っている記録と繰り返しの数
 const uses = (id) => { const k = KEYS[S.node(id).path.length]; return [...S.txs(), ...S.recurring()].filter((t) => t[k] === id).length; };
+// 入れ替えの前に、この画面で全件を保存し、そのあと変更がないこと
+const swReady = () => !!ui.swSaved && S.savedAt() >= ui.swSaved && !S.dirtyCount();
 const confirmSheet = (title, text, yes, fn) => openSheet({ kind: 'confirm', title, text, yes, fn });
 const blankTx = (o = {}) => ({ kind: 'tx', type: 'payment', expr: '', date: today(), categoryId: null, genreId: null, subId: null, own: [], off: [], place: '', item: '', memo: '', excluded: false, refund: '', pad: touch, ...o });
 const toForm = (kind, o) => ({ place: '', item: '', memo: '', ...o, kind, expr: String(o.amount ?? ''), pad: false });
@@ -553,6 +568,14 @@ const actions = {
     // MacからiPhoneへ送っただけでは、Macにファイルは残らない
     if (!S.isMac) await S.markPacked(pack);
     render(true); toast(S.isMac ? '送りました。iPhoneで読み込んでください' : '書き出しました');
+  },
+  'sw-save': async () => { const old = S.savedAt(); await actions[S.isMac ? 'save-file' : 'send'](); if (S.savedAt() !== old) ui.swSaved = S.savedAt(); render(true); },
+  'sw-go': () => {
+    if (!swReady()) { toast('先に、いまの内容をファイルに保存してください'); return; }
+    confirmSheet('新しい構成で始めますか？', `いまの記録${S.txs().length}件と繰り返し${S.recurring().length}件、カテゴリ、集計タグをこの家計簿から消し、新しい構成を用意します。`, '始める', async () => {
+      await S.switchTemplate(); ui.swSaved = null; Object.assign(ui, { cat: '', anCat: null, anGenre: null, anMark: null }); ui.tidy.undo = ui.tidy.plan = null;
+      render(); toast('新しい構成になりました');
+    });
   },
   'save-old': async () => {
     const file = new File([S.backupText()], '家計簿-更新前の控え.json', { type: 'application/json' });
@@ -689,7 +712,7 @@ const actions = {
     if (touch && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }).catch(() => {}); return; }
     download(file);
   },
-  'undo-import': (d) => { const ids = S.txs().filter((t) => t.importId === d.id).map((t) => t.id); confirmSheet('読み込みを取り消しますか？', `読み込んだ${ids.length}件の記録を削除します。追加されたカテゴリは残ります。`, '取り消す', async () => { await S.remove(ids); render(); toast(`${ids.length}件を取り消しました`); }); },
+  'undo-import': (d) => { const ids = S.txs().filter((t) => t.importId === d.id).map((t) => t.id); confirmSheet('読み込みを取り消しますか？', `読み込んだ${ids.length}件の記録を削除します。`, '取り消す', async () => { await S.remove(ids); render(); toast(`${ids.length}件を取り消しました`); }); },
 };
 async function run(name, data) { try { await actions[name]?.(data); } catch (e) { console.error(e); toast(e.message || '処理できませんでした'); } }
 document.addEventListener('click', (e) => { const el = e.target.closest('[data-a]'); if (el) { e.preventDefault(); run(el.dataset.a, el.dataset); } else if (e.target.closest('[data-amount]') && touch && form && !form.pad) { form.pad = true; drawSheet(); } });
@@ -744,9 +767,12 @@ main.addEventListener('change', async (e) => {
       try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('shift_jis').decode(buf); }
       const r = L.importCSV(text, { cats: S.catMap(), exists: S.live, uid: S.uid, groups: S.groups() });
       const skip = `${r.ignored ? `支出ではない${r.ignored}件は取り込みません。` : ''}${r.skipped.length ? `読み込めない行: ${r.skipped.length}件（${r.skipped.slice(0, 3).join('、')}${r.skipped.length > 3 ? ' ほか' : ''}）。` : ''}`;
-      if (!r.added) { toast(`新しく読み込む記録はありません。${skip}`); el.value = ''; return; }
-      confirmSheet(`${r.added}件を読み込みますか？`, `${r.duplicated ? `読み込み済みの${r.duplicated}件は飛ばします。` : ''}${skip}あとから取り消すこともできます。`, '読み込む', async () => { await S.put(r.records); render(); toast(`${r.added}件を読み込みました`); });
       el.value = '';
+      if (!r.added && !r.unknown.length) { toast(`新しく読み込む記録はありません。${r.duplicated ? `${r.duplicated}件はすでにあります。` : ''}${skip}`); return; }
+      const p = (t) => (t ? h`<p style="margin-bottom:10px">${t}</p>` : '');
+      const bad = r.unknown.length ? h`<h3 style="margin:14px 0 6px">今の構成にない名前</h3>${p(`次の名前を含む${r.unknownRows}件は読み込みません。CSVの名前を直すか、同じ名前のカテゴリや集計タグを作ってから、同じCSVをもう一度選ぶと、この分だけを追加できます。`)}<div class="rows unknown">${r.unknown.slice(0, 200).map((x) => h`<div class="row"><span class="mid"><span class="t">${x.name}</span><span class="s">${x.type}・最初は${x.line}行目</span></span><span class="amt num"><small>${x.count}件</small></span></div>`)}</div>${r.unknown.length > 200 ? p(`ほか${r.unknown.length - 200}種類`) : ''}` : '';
+      const text1 = h`${p(h`CSV全体: ${r.all}件　合計 ${yen(r.allTotal)}`)}${r.added ? p(h`読み込む分: ${r.added}件　${r.from.replaceAll('-', '/')}〜${r.to.replaceAll('-', '/')}　合計 ${yen(r.total)}`) : ''}${p(r.duplicated ? `すでにある${r.duplicated}件は飛ばします。` : '')}${p(skip)}${p(r.blank ? `カテゴリが空の${r.blank}件は「未分類」になります。` : '')}${p(r.partial ? `${r.partial}件は、下の階層が空のまま読み込みます。` : '')}${r.added ? p('あとから取り消すこともできます。') : ''}${bad}`;
+      confirmSheet(r.added ? `${r.added}件を読み込みますか？` : '読み込める記録がありません', text1, r.added ? '読み込む' : '', async () => { await S.put(r.records); render(); toast(`${r.added}件を読み込みました`); });
     }
   } catch (err) { toast(err.message); el.value = ['csv', 'pack', 'rollback'].includes(k) ? '' : el.value; }
 });
@@ -766,7 +792,7 @@ addEventListener('scroll', () => tip.classList.remove('on'), { passive: true });
 
 // ---------- 描画 ----------
 const route = () => { const r = location.hash.slice(2).split('/')[0]; return Object.hasOwn(views, r) ? r : 'home'; };
-const SUB = ['transfer', 'recurring', 'categories', 'csv'];
+const SUB = ['transfer', 'recurring', 'categories', 'csv', 'marks', 'tidy', 'switch'];
 function drawNav(r) {
   const a = (id, ic, l, cls = '') => h`<a href="#/${id}" class="${cls}" ${r === id || (id === 'settings' && SUB.includes(r) && !(innerWidth >= 820 && r === 'recurring')) ? raw('aria-current="page"') : ''}>${icon(ic)}${l}</a>`;
   nav.innerHTML = h`<span class="brand">家計簿</span>${a('home', 'home', 'ホーム')}${a('history', 'list', '履歴')}<button class="add" data-a="add">${icon('plus')}入力</button>${a('analysis', 'chart', '分析')}${a('recurring', 'repeat', '繰り返し', 'wide')}${a('settings', 'gear', '設定')}`;

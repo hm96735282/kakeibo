@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { exportDue, findPath, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { exportDue, findPath, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, templateChanges, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
@@ -63,14 +63,16 @@ async function migrate() {
 }
 export const backupTime = () => meta[BACKUP]?.time;
 export const backupText = () => packRecords(meta[BACKUP].records, isMac ? 'mac' : 'iphone', meta[BACKUP].time);
+// 用意したカテゴリと集計タグの構成（タグの形）。どの端末でも同じIDになる
+let made;
+export const template = () => (made ??= fetch('seed.json').then((r) => r.json()).then(upgrade).catch((e) => { made = null; throw e; }));
 export async function init() {
   idb = await openDB();
   await loadAll();
   await migrate();
   if (!recs.size) {
     // どの端末も同じIDの初期カテゴリから始める。更新時刻を最古にして、直した内容が必ず優先されるようにする
-    const seed = await (await fetch('seed.json')).json();
-    const rows = upgrade(seed.map((r) => ({ ...r, updatedAt: 1, deleted: false, dirty: 0 })));
+    const rows = (await template()).map((r) => ({ ...r, updatedAt: 1, deleted: false, dirty: 0 }));
     await write((s) => rows.forEach((r) => s.put(r)));
     rows.forEach((r) => recs.set(r.id, r));
   }
@@ -204,6 +206,14 @@ export function applyTidy(changes) {
     ids.forEach((id) => picks.set(id, got));
   }
   return change([...made.values(), ...retag(picks)]);
+}
+// 用意した構成に入れ替える。以前の初期カテゴリが残っている間だけ使う
+const BEFORE = ['food', 'daily', 'transport'];
+export const needsSwitch = () => categories().some((c) => BEFORE.includes(c.id)) || !categories().some((c) => /^k\d+$/.test(c.id));
+export const switchPlan = (tpl) => templateChanges(tpl, recs.values());
+export async function switchTemplate() {
+  await put(switchPlan(await template()).list);
+  await setTidy(null); // 前のカテゴリで作った整理用の一覧は使えない
 }
 export async function runRecurring() {
   const news = generateRecurring(recurring(), exists, today());
