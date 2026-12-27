@@ -42,8 +42,7 @@ const when = (ms) => (ms ? new Date(ms).toLocaleString('ja-JP', { month: 'numeri
 const head = (title, back) => h`<div class="head"><div class="left">${back && h`<a class="back" href="#/${back}" aria-label="戻る">${icon('left')}</a>`}<h1>${title}</h1></div>${syncPill()}</div>${banner()}`;
 const FREQ = { daily: '毎日', weekly: '毎週', monthly: '毎月' };
 function banner() {
-  const first = !S.txs().length;
-  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${S.isMac && first && !S.savedAt() ? h`<p class="note">以前の記録がある場合は、<a href="#/transfer">保存したファイルを読み込む</a>と元に戻ります。</p>` : ''}${!S.isMac && S.autoDue() ? h`<div class="note ask"><span><b>${FREQ[S.freq()]}の書き出しの時期です。</b>未保存の記録が${S.dirtyCount()}件あります。「AirDrop」か「“ファイル”に保存」（保存先は「このiPhone内」）を選んでください。</span><button class="btn pri sm" data-a="send">書き出す</button></div>` : ''}</div>`;
+  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${!S.isMac && S.autoDue() ? h`<div class="note ask"><span><b>${FREQ[S.freq()]}の書き出しの時期です。</b>未保存の記録が${S.dirtyCount()}件あります。「AirDrop」か「“ファイル”に保存」（保存先は「このiPhone内」）を選んでください。</span><button class="btn pri sm" data-a="send">書き出す</button></div>` : ''}</div>`;
 }
 function syncPill() {
   const n = S.dirtyCount();
