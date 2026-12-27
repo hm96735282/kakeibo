@@ -52,7 +52,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .period .lab small{display:block;font-weight:400;font-size:.75rem;color:var(--ink2)}
 .card{background:var(--surface);border-radius:var(--r);padding:16px;margin-bottom:14px}
 .card>header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px}
-.card>header a{font-size:.85rem;text-decoration:none}
+.card>header a,.card>header .link{font-size:.85rem;text-decoration:none}.card>header .link{color:var(--accent);padding:6px 0 6px 12px;margin:-6px 0}
 .grid2{display:grid;gap:14px}.grid2>div{min-width:0}
 .empty{padding:28px 12px;text-align:center;color:var(--ink2)}
 
@@ -157,7 +157,7 @@ dialog[open]{display:flex;flex-direction:column}
 .legend-rows{margin:4px -16px -8px}.legend-rows .row{min-height:48px;padding-block:6px}
 .d-label{font-size:11px;fill:var(--ink2);text-anchor:middle}.d-value{font-size:17px;font-weight:700;fill:var(--ink);text-anchor:middle}
 .chart{display:block;width:100%;height:auto;overflow:visible}
-.grid{stroke:var(--line);stroke-width:1}.tick{font-size:12px;fill:var(--ink2);font-variant-numeric:tabular-nums}
+.grid{stroke:var(--line);stroke-width:1}.zero{stroke:var(--ink2);stroke-width:1}.tick{font-size:12px;fill:var(--ink2);font-variant-numeric:tabular-nums}
 .hitbox{fill:transparent}.hit:hover .hitbox{fill:var(--sunken);opacity:.6}
 .legend{display:flex;gap:16px;font-size:.82rem;color:var(--ink2);margin-bottom:8px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
@@ -241,3 +241,4 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .due{border:2px solid var(--accent)}.due .row{gap:8px}.due .row .t{white-space:normal}.due .row .s{white-space:normal}.due .near{color:var(--warn)}.due .btn{flex:none}
 #nav .has{position:relative}#nav .has::after{content:"";position:absolute;top:6px;left:calc(50% + 9px);width:9px;height:9px;border-radius:50%;background:var(--danger)}
 @media(min-width:820px){#nav .has::after{left:auto;right:12px;top:calc(50% - 4px)}}
+.row.fuel .chips{flex:none;margin:0;gap:6px}.row.fuel .s{white-space:normal}

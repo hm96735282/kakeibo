@@ -180,6 +180,22 @@ const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map((
 const ONCE = 'setting-refundOnce', MADE_BEFORE = Date.parse('2026-12-28T06:00:00+09:00');
 export const refundTargets = () => (live(ONCE) ? [] : txs().filter((t) => !t.refund && refundByDefault(t) && (t.createdAt || 0) < MADE_BEFORE));
 export const markRefunds = (ids) => change([...ids.filter(live).map((id) => ({ id, kind: 'tx', data: { ...recs.get(id).data, refund: 'wait' } })), { id: ONCE, kind: 'setting', data: { value: true } }]);
+// これまでのガソリン（k08-7）の記録を、小カテゴリの「車」と「バイク」に分ける。決められない記録が残っている間は続けられる
+const FUEL = 'setting-fuelOnce', fuelDone = { id: FUEL, kind: 'setting', data: { value: true } };
+const named = (list, name) => list.find((x) => x.name === name);
+export function fuelTargets() {
+  const kids = node('k08-7')?.kids || [], car = named(kids, '車'), bike = named(kids, 'バイク'), tops = groups().filter((g) => !g.parent), list = !live(FUEL) && car && bike ? txs().filter((t) => t.genreId === 'k08-7' && !t.subId) : [];
+  if (!list.length) return null;
+  const out = { car: [], bike: [], rest: [] }, has = (t, name) => t.marks.includes(named(tops, name)?.id);
+  for (const t of list) { const c = has(t, '車'), b = has(t, 'バイク'); out[c === b ? 'rest' : c ? 'car' : 'bike'].push(t); }
+  return out;
+}
+// sides: 記録のID → 'car' か 'bike'。記録に付けた集計タグはそのまま残る
+export function splitFuel(sides) {
+  const f = fuelTargets(), n = node('k08-7'), to = { car: named(n.kids, '車').id, bike: named(n.kids, 'バイク').id }, left = f.rest.some((t) => !sides.has(t.id));
+  return change([...retag(new Map([...sides].map(([id, s]) => [id, [...n.path, to[s]]]))), ...(left ? [] : [fuelDone])]);
+}
+export const leaveFuel = () => change([fuelDone]);
 // カテゴリを移動・統合・削除する。
 //   under: 名前のまま、このカテゴリの下に移す（同じ名前があればまとめる）
 //   into: このカテゴリにまとめて消す。keepKids なら、下のカテゴリは into の下に残す
