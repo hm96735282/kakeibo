@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { generateRecurring, mergePacks, newerRecords, packRecords, rollbackChanges, today, unpackRecords } from './lib.js';
+import { exportDue, generateRecurring, newerRecords, packRecords, rollbackChanges, today, unpackRecords } from './lib.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
@@ -8,9 +8,7 @@ export const isMac = !/iPhone|iPad|iPod|Android/.test(ua) && !(/Mac/.test(ua) &&
 export const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 export const uid = () => crypto.randomUUID();
 const recs = new Map();
-// 画面を開いてから（または全部を保存してから）変わった記録のID。自動の書き出しの対象
-const session = new Set();
-const meta = { savedAt: null, handed: null, dirtySince: null };
+const meta = { savedAt: null, dirtySince: null, freq: 'daily' };
 const subs = new Set();
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('kakeibo') : null;
 let idb, cache = {};
@@ -47,8 +45,6 @@ async function loadAll() {
   const [rs, ks, vs] = await Promise.all([read('records', 'getAll'), read('meta', 'getAllKeys'), read('meta', 'getAll')]);
   recs.clear(); rs.forEach((r) => recs.set(r.id, r));
   ks.forEach((k, i) => { meta[k] = vs[i]; });
-  // 前回までに書き出せなかった分も、差分に含める
-  rs.forEach((r) => { if (r.auto) session.add(r.id); });
 }
 export async function init() {
   idb = await openDB();
@@ -64,8 +60,12 @@ export async function init() {
   channel?.addEventListener('message', async () => { await inOrder(loadAll); emit('data'); });
 }
 export const dirtyCount = () => [...recs.values()].filter((r) => r.dirty).length;
-// いちばん古い未保存の変更から何日たったか
-export const unsavedDays = () => (dirtyCount() && meta.dirtySince ? Math.floor((Date.now() - meta.dirtySince) / 86400000) : 0);
+// 自動の書き出しの間隔。端末ごとの設定なので、受け渡しファイルには入れない
+export const freq = () => meta.freq;
+export const setFreq = (v) => inOrder(async () => { await write((s, m) => m.put(v, 'freq')); meta.freq = v; emit('status'); channel?.postMessage(1); });
+// いちばん古い未保存の変更から、選んだ間隔がたったか
+export const autoDue = () => dirtyCount() > 0 && !!meta.dirtySince && exportDue(meta.freq, localDate(meta.dirtySince), today());
+const localDate = (ms) => { const d = new Date(ms); return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 export const exists = (id) => recs.has(id);
 export const live = (id) => recs.has(id) && !recs.get(id).deleted;
 
@@ -87,7 +87,7 @@ export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r 
 export const put = (list) => inOrder(async () => {
   const now = Date.now();
   const rows = list.map((r) => ({
-    id: r.id, kind: r.kind, data: r.data, deleted: !!r.deleted, dirty: 1, auto: 1,
+    id: r.id, kind: r.kind, data: r.data, deleted: !!r.deleted, dirty: 1,
     updatedAt: r.updatedAt ?? Math.max(now, (recs.get(r.id)?.updatedAt || 0) + 1),
   }));
   await store(rows);
@@ -96,7 +96,6 @@ async function store(rows) {
   const since = rows.some((r) => r.dirty) && !(dirtyCount() && meta.dirtySince) ? Date.now() : meta.dirtySince;
   await write((s, m) => { rows.forEach((r) => s.put(r)); m.put(since, 'dirtySince'); });
   meta.dirtySince = since;
-  rows.forEach((r) => { if (r.auto) session.add(r.id); });
   rows.forEach((r) => recs.set(r.id, r));
   emit('data'); channel?.postMessage(1);
 }
@@ -112,50 +111,25 @@ export async function runRecurring() {
 
 // ---------- ファイルでの保存と受け渡し ----------
 export const savedAt = () => meta.savedAt;
-export const handed = () => meta.handed;
 // すべての記録を入れるので、途中で保存や受け渡しを忘れた回があっても次の1回で追いつく
 export const makePack = () => ({ text: packRecords([...recs.values()], isMac ? 'mac' : 'iphone'), time: Date.now(), sent: [...recs.values()].filter((r) => r.dirty).map((r) => [r.id, r.updatedAt]) });
-// saved: Macでファイルに保存した、またはiPhoneからMacへ送った。このときだけ「未保存」を消す
-export const markPacked = (pack, saved) => inOrder(async () => {
-  const key = saved && isMac ? 'savedAt' : 'handed';
+export const markPacked = (pack) => inOrder(async () => {
   // ファイルを作ったあとに変わった記録は、未保存のまま残す
-  const rows = saved ? pack.sent.filter(([id, at]) => recs.get(id)?.updatedAt === at).map(([id]) => ({ ...recs.get(id), dirty: 0, auto: 0 })) : [];
-  await write((s, m) => { rows.forEach((r) => s.put(r)); m.put(pack.time, key); if (saved) m.put(pack.time, 'dirtySince'); });
-  meta[key] = pack.time;
-  if (saved) meta.dirtySince = pack.time;
-  rows.forEach((r) => { recs.set(r.id, r); session.delete(r.id); });
-  emit('status'); channel?.postMessage(1);
-});
-
-// ---------- 自動の書き出し（開いたときからの差分） ----------
-// まだどのファイルにも入っていない記録の数
-export const autoCount = () => [...recs.values()].filter((r) => r.auto).length;
-// 同じ回の中では毎回「開いたときから」の全部を入れるので、その回の最後の1つがあれば足りる。削除した記録も入る
-export function makeAuto() {
-  const rows = [...session].map((id) => recs.get(id)).filter(Boolean);
-  return { text: packRecords(rows, isMac ? 'mac' : 'iphone', true), sent: rows.filter((r) => r.auto).map((r) => [r.id, r.updatedAt]) };
-}
-export const markAuto = (pack) => inOrder(async () => {
-  const rows = pack.sent.filter(([id, at]) => recs.get(id)?.updatedAt === at).map(([id]) => ({ ...recs.get(id), auto: 0 }));
-  await write((s) => rows.forEach((r) => s.put(r)));
+  const rows = pack.sent.filter(([id, at]) => recs.get(id)?.updatedAt === at).map(([id]) => ({ ...recs.get(id), dirty: 0 }));
+  await write((s, m) => { rows.forEach((r) => s.put(r)); m.put(pack.time, 'savedAt'); m.put(pack.time, 'dirtySince'); });
+  meta.savedAt = meta.dirtySince = pack.time;
   rows.forEach((r) => recs.set(r.id, r));
   emit('status'); channel?.postMessage(1);
 });
-
-// ---------- ファイルの読み込み ----------
-// 複数のファイルを、どの順で選んでも同じ結果になるように合流させる
-export function readPacks(texts) {
-  const packs = texts.map(unpackRecords);
-  // Macで全部を保存したファイルの内容は保存済み。それ以外は、Macで保存する（iPhoneではMacへ送る）まで未保存とする
-  const done = (p) => p.from === 'mac' && !(isMac && p.partial);
-  const rows = newerRecords(mergePacks(packs), recs).map((r) => ({ id: r.id, kind: r.kind, data: r.data, updatedAt: r.updatedAt, deleted: !!r.deleted, dirty: done(r.pack) ? 0 : 1, auto: done(r.pack) ? 0 : 1 }));
-  return { rows, changed: rows.length, tx: rows.filter((r) => r.kind === 'tx').length, packs };
+// Macで作ったファイルの内容は保存済み。iPhoneで作ったファイルの内容は、この端末で保存するまで未保存とする
+export function readPack(text) {
+  const j = unpackRecords(text);
+  const rows = newerRecords(j.records, recs).map((r) => ({ id: r.id, kind: r.kind, data: r.data, updatedAt: r.updatedAt, deleted: !!r.deleted, dirty: j.from === 'mac' ? 0 : 1 }));
+  return { rows, changed: rows.length, tx: rows.filter((r) => r.kind === 'tx').length, createdAt: j.createdAt, from: j.from };
 }
 export const applyPack = (rows) => inOrder(() => store(newerRecords(rows, recs)));
 // ファイルを作った時点の内容に戻すための変更を作る。あとから増えた記録は削除にして、受け渡し先にも伝わるようにする
 export function readRollback(text) {
-  const j = unpackRecords(text);
-  if (j.partial) throw new Error('「自動」のファイルは一部の記録だけなので、ここでは使えません。「ファイルを読み込む」で選んでください');
-  const list = rollbackChanges(j.records, recs);
+  const j = unpackRecords(text), list = rollbackChanges(j.records, recs);
   return { list, changed: list.length, createdAt: j.createdAt };
 }
