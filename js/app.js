@@ -43,7 +43,7 @@ const head = (title, back) => h`<div class="head"><div class="left">${back && h`
 const FREQ = { daily: '毎日', weekly: '毎週', monthly: '毎月' };
 function banner() {
   const first = !S.txs().length;
-  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${!S.installed && S.isMac && first ? h`<p class="note"><b>記録を始める前に、Dockへ追加することをおすすめします。</b>Safariのメニューバーの「ファイル」→「Dockに追加」で追加できます。Safariで付けた記録とDockで付けた記録は別々になるので、どちらか一方で使ってください。</p>` : ''}${S.isMac && first && !S.savedAt() ? h`<p class="note">以前の記録がある場合は、<a href="#/transfer">保存したファイルを読み込む</a>と元に戻ります。</p>` : ''}${!S.isMac && S.autoDue() ? h`<div class="note ask"><span><b>${FREQ[S.freq()]}の書き出しの時期です。</b>未保存の記録が${S.dirtyCount()}件あります。「“ファイル”に保存」か「AirDrop」を選んでください。</span><button class="btn pri sm" data-a="send">書き出す</button></div>` : ''}</div>`;
+  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${!S.installed && S.isMac && first ? h`<p class="note"><b>記録を始める前に、Dockへ追加することをおすすめします。</b>Safariのメニューバーの「ファイル」→「Dockに追加」で追加できます。Safariで付けた記録とDockで付けた記録は別々になるので、どちらか一方で使ってください。</p>` : ''}${S.isMac && first && !S.savedAt() ? h`<p class="note">以前の記録がある場合は、<a href="#/transfer">保存したファイルを読み込む</a>と元に戻ります。</p>` : ''}${!S.isMac && S.autoDue() ? h`<div class="note ask"><span><b>${FREQ[S.freq()]}の書き出しの時期です。</b>未保存の記録が${S.dirtyCount()}件あります。「AirDrop」か「“ファイル”に保存」（保存先は「このiPhone内」）を選んでください。</span><button class="btn pri sm" data-a="send">書き出す</button></div>` : ''}</div>`;
 }
 function syncPill() {
   const n = S.dirtyCount();
@@ -152,7 +152,7 @@ const views = {
     const note = h`<p class="sub">同じ記録を両方で直したときは、あとから直したほうが残ります。同じファイルを何度読み込んでも、二重にはなりません。</p>`;
     const auto = h`<section class="card"><h2>自動の書き出し</h2>${sub(S.isMac ? '選んだ間隔で、すべての記録を自動でファイルに書き出します。期限が来たあと、家計簿を開いたときに書き出します。変更がなければ書き出しません。' : '選んだ間隔で、家計簿を開いたときにお知らせを出します。「書き出す」を押すと、すべての記録をファイルにできます。変更がなければお知らせしません。')}${seg('freq', S.freq(), Object.entries(FREQ))}<p class="sub" style="margin-top:10px">この設定は、この${S.isMac ? 'Mac' : 'iPhone'}だけに使われます。</p></section>`;
     if (!S.isMac) return h`${head('保存と受け渡し', 'settings')}
-      <section class="card"><h2>ファイルに書き出す</h2>${sub(h`${n ? `まだ保存していない変更が${n}件あります。` : ''}すべての記録を1つのファイルにします。Macへ送るときは「AirDrop」、iPhoneに控えを残すときは「“ファイル”に保存」を選んでください。${last(S.savedAt(), '最後に書き出した日時')}`)}<button class="btn pri" data-a="send">書き出す</button></section>
+      <section class="card"><h2>ファイルに書き出す</h2>${sub(h`${n ? `まだ保存していない変更が${n}件あります。` : ''}すべての記録を1つのファイルにします。Macへ送るときは「AirDrop」、iPhoneに控えを残すときは「“ファイル”に保存」を選んでください。保存先は「このiPhone内」にします。「iCloud Drive」を選ぶと、記録がiCloudに送られます。${last(S.savedAt(), '最後に書き出した日時')}`)}<button class="btn pri" data-a="send">書き出す</button></section>
       ${auto}
       <section class="card"><h2>ファイルを読み込む</h2>${sub('Macから届いたファイルも、このiPhoneで書き出したファイルも読み込めます。今の記録に合流します。AirDropで届いたファイルは「ファイル」アプリに保存してから選びます。')}${pick('pack')}</section>${note}`;
     return h`${head('保存と受け渡し', 'settings')}
