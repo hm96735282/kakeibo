@@ -78,6 +78,7 @@ export const percent = (sum, base) => (base > 0 ? (sum / base) * 100 : 0);
 //   中カテゴリ: { name, order, parent: 大カテゴリのID }
 //   小カテゴリ: { name, order, parent: 中カテゴリのID }
 //   集計タグ: { name, group: true, order, parent: null }。分類とは別に、横断して集計するためのタグ
+//     parent を別の集計タグにすると、その下の個別のタグになる（例: 「車」の下の1台ずつ）。個別のタグが付いた記録は、親のタグにも数える
 // 集計タグは、カテゴリのタグの marks に付けるとその下の記録すべてに、記録の tags に入れるとその記録だけに付く。
 // カテゴリから付いた集計タグを1つの記録だけ外すときは、記録の off に入れる。
 // 統合・削除したタグには into（代わりのタグのIDの一覧。空なら親だけを残す）を付ける。
@@ -132,8 +133,16 @@ export function tagView(tags) {
   // いちばん下のタグの今の親をたどって決める。カテゴリを移したあと、記録に前の親のタグが残っていても食い違わない。
   // 分類は1つの記録に1通りだけなので、集計で同じ金額を二重に数えることもない
   const classify = (list = []) => { const [categoryId = null, genreId = null, subId = null] = paths.get(deepest(list)) || []; return { categoryId, genreId, subId }; };
-  const groups = [...tags].filter(([, t]) => t.group).map(([id, t]) => ({ ...t, id })).sort(byOrder);
-  const uniq = (ids) => [...new Set(ids)].filter(isGroup), marksOn = (path) => uniq(path.flatMap((id) => nodes.get(id)?.marks || []));
+  // 消した個別のタグ（into あり）は親のタグとして数える
+  const groupOf = (id) => { for (let n = 0; n < 5; n++) { const t = tags.get(id); if (!t?.group) return null; if (!t.into) return id; [id] = t.into; } return null; };
+  const over = (id) => groupOf(tags.get(id)?.parent);
+  const tops = [], under = new Map();
+  for (const [id, t] of tags) if (t.group && !t.into) { const g = { ...t, id, parent: over(id) }; if (g.parent) under.set(g.parent, [...(under.get(g.parent) || []), g]); else tops.push(g); }
+  const groups = tops.sort(byOrder).flatMap((g) => [g, ...(under.get(g.id) || []).sort(byOrder)]);
+  const uniq = (ids) => [...new Set(ids.map(groupOf).filter(Boolean))], withOver = (ids) => uniq(ids.flatMap((id) => [over(id), id]));
+  // カテゴリの並びから付く集計タグ。rawMarks はカテゴリに直接付けた分だけ、marksOn は親のタグも含む
+  const rawMarks = (path) => uniq(path.flatMap((id) => nodes.get(id)?.marks || [])), marksOn = (path) => withOver(rawMarks(path));
+  const effective = (path, own, off) => withOver([...rawMarks(path), ...own].filter((x) => !off.includes(x))).filter((x) => !off.includes(x));
   // 統合・削除したカテゴリに付いていた集計タグ。記録に古いタグが残っている間も失わない
   const left = new Map(), leftOf = (id) => {
     if (!left.has(id)) {
@@ -145,10 +154,10 @@ export function tagView(tags) {
   };
   // 記録に付いている集計タグ。own は記録に直接付いた分、marks はカテゴリから付いた分も合わせたもの
   const marksOf = (list = [], off = []) => {
-    const own = uniq([...list, ...leftOf(deepest(list))]), cat = marksOn(Object.values(classify(list)).filter(Boolean));
-    return { own, off, marks: uniq([...cat, ...own]).filter((x) => !off.includes(x)) };
+    const own = uniq([...list, ...leftOf(deepest(list))]);
+    return { own, off, marks: effective(Object.values(classify(list)).filter(Boolean), own, off) };
   };
-  return { cats, nodes, classify, groups, marksOn, marksOf };
+  return { cats, nodes, classify, groups, rawMarks, marksOn, effective, marksOf };
 }
 
 // ---------- 繰り返し ----------
@@ -187,14 +196,14 @@ export function generateRecurring(rules, exists, until) {
 
 // ---------- MacとiPhoneの受け渡しファイル ----------
 const KINDS = ['tx', 'tag', 'account', 'category', 'budget', 'recurring', 'setting'];
-// 版2からタグの形、版3から3階層、版4から集計タグ。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
-export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 4, from, createdAt,
+// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
+export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 5, from, createdAt,
   records: records.map(({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted })) });
 export function unpackRecords(text) {
   let j;
   try { j = JSON.parse(text); } catch { j = null; }
   if (j?.app !== 'kakeibo' || !Array.isArray(j.records)) throw new Error('家計簿の受け渡しファイルではありません');
-  if (![1, 2, 3, 4].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
+  if (![1, 2, 3, 4, 5].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
   const ok = (r) => r && typeof r.id === 'string' && r.id && r.id.length <= 200 && KINDS.includes(r.kind) && r.data && typeof r.data === 'object' && !Array.isArray(r.data)
     && Number.isSafeInteger(r.updatedAt) && r.updatedAt >= 0;
   if (!j.records.every(ok)) throw new Error('ファイルの内容が壊れています。もう一度送ってください');
@@ -238,14 +247,19 @@ export function parseCSV(text) {
   return rows.filter((r) => r.some((x) => x.trim()));
 }
 export const HEADER = ['日付', 'カテゴリ', 'カテゴリの内訳', '小カテゴリ', '品目', 'メモ', 'お店', '通貨', '支出', '集計の設定', '集計タグ', 'ID'];
+// 集計タグの表示名。個別のタグが付いていれば「車 › 1号車」のように親とまとめ、親だけの分は省く
+export const markLabels = (groups, sep = ' › ') => {
+  const by = new Map(groups.map((g) => [g.id, g]));
+  return (marks) => marks.map((x) => by.get(x)).filter((g) => g && !marks.some((x) => by.get(x)?.parent === g.id)).map((g) => (by.has(g.parent) ? `${by.get(g.parent).name}${sep}${g.name}` : g.name));
+};
 export function exportCSV(tx, cats, groups = []) {
-  const tagName = new Map(groups.map((g) => [g.id, g.name]));
+  const label = markLabels(groups, ' > ');
   const esc = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const lines = [HEADER.join(',')];
   for (const t of [...tx].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
     const c = cats.get(t.categoryId), g = c?.genres?.find((x) => x.id === t.genreId), u = g?.subs?.find((x) => x.id === t.subId);
     lines.push([t.date, c?.name || '-', g?.name || '-', u?.name || '-', t.item, t.memo, t.place, 'JPY', t.amount,
-      t.excluded ? '集計に含めない' : '常に集計に含める', (t.marks || []).map((x) => tagName.get(x)).filter(Boolean).join('; '), t.id].map((v) => esc(String(v ?? ''))).join(','));
+      t.excluded ? '集計に含めない' : '常に集計に含める', label(t.marks || []).join('; '), t.id].map((v) => esc(String(v ?? ''))).join(','));
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
@@ -268,9 +282,12 @@ export function importCSV(text, { cats, exists, uid, groups = [] }) {
   const res = { records: out, added: 0, duplicated: 0, ignored: 0, skipped: [], importId };
   const C = [...cats.values()].map((c) => ({ ...c, genres: (c.genres || []).map((g) => ({ ...g, subs: [...(g.subs || [])] })) }));
   const tagIds = new Map(groups.map((g) => [g.name, g.id])), newTags = [];
-  const findTag = (name) => {
-    if (!tagIds.has(name)) { const id = `t-${uid()}`; tagIds.set(name, id); newTags.push({ id, kind: 'tag', data: { name, group: true, order: groups.length + newTags.length, parent: null } }); }
-    return tagIds.get(name);
+  const findTag = (text) => {
+    const [name, kid] = text.split('>').map((x) => x.trim()), get = (n, parent) => {
+      if (!tagIds.has(n)) { const id = `t-${uid()}`; tagIds.set(n, id); newTags.push({ id, kind: 'tag', data: { name: n, group: true, order: groups.length + newTags.length, parent } }); }
+      return tagIds.get(n);
+    }, top = get(name, null);
+    return kid ? get(kid, top) : top;
   };
   const findCat = (name, genre, sub) => {
     if (!name) return {};

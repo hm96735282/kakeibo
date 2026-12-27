@@ -60,7 +60,7 @@ const groupName = (id) => S.groups().find((g) => g.id === id)?.name || '';
 function txRow(t) {
   const c = S.catMap().get(t.categoryId), g = S.node(t.genreId), u = S.node(t.subId);
   const title = c?.name || '未分類';
-  return h`<button class="row ${t.excluded ? 'dim' : ''}" data-a="edit" data-id="${t.id}">${catIcon(c)}<span class="mid"><span class="t">${title}${g && ` › ${g.name}`}${u && ` › ${u.name}`}</span><span class="s">${[t.place, t.item, t.memo].filter(Boolean).join('・')}</span>${t.marks.length ? h`<span class="s tags">${t.marks.map((x) => `#${groupName(x)}`).join(' ')}</span>` : ''}</span><span class="amt num">${yen(t.amount)}${t.excluded ? h`<small>集計外</small>` : ''}</span></button>`;
+  return h`<button class="row ${t.excluded ? 'dim' : ''}" data-a="edit" data-id="${t.id}">${catIcon(c)}<span class="mid"><span class="t">${title}${g && ` › ${g.name}`}${u && ` › ${u.name}`}</span><span class="s">${[t.place, t.item, t.memo].filter(Boolean).join('・')}</span>${t.marks.length ? h`<span class="s tags">${L.markLabels(S.groups())(t.marks).map((x) => `#${x}`).join(' ')}</span>` : ''}</span><span class="amt num">${yen(t.amount)}${t.excluded ? h`<small>集計外</small>` : ''}</span></button>`;
 }
 function txGroups(list) {
   const days = new Map();
@@ -87,7 +87,7 @@ const views = {
     const cats = S.categories(), opt = (v, l, cur) => h`<option value="${v}" ${v === cur && 'selected'}>${l}</option>`;
     return h`${head('履歴')}${seg('hist', ui.hist, [['list', 'リスト'], ['cal', 'カレンダー']])}
       <div class="filters"><div class="search"><input type="search" data-i="q" value="${ui.q}" placeholder="お店・品目・メモ・金額で全期間を検索" aria-label="検索"></div>
-      <select data-i="cat" aria-label="カテゴリで絞り込む">${opt('', 'すべてのカテゴリ', ui.cat)}${cats.map((c) => h`<optgroup label="${c.name}">${opt(c.id, `${c.name}（すべて）`, ui.cat)}${c.genres.map((g) => h`${opt(g.id, g.name, ui.cat)}${g.subs.map((x) => opt(x.id, `　${x.name}`, ui.cat))}`)}</optgroup>`)}${S.groups().length ? h`<optgroup label="集計タグ">${S.groups().map((g) => opt(g.id, `#${g.name}`, ui.cat))}</optgroup>` : ''}</select>
+      <select data-i="cat" aria-label="カテゴリで絞り込む">${opt('', 'すべてのカテゴリ', ui.cat)}${cats.map((c) => h`<optgroup label="${c.name}">${opt(c.id, `${c.name}（すべて）`, ui.cat)}${c.genres.map((g) => h`${opt(g.id, g.name, ui.cat)}${g.subs.map((x) => opt(x.id, `　${x.name}`, ui.cat))}`)}</optgroup>`)}${S.groups().length ? h`<optgroup label="集計タグ">${S.groups().map((g) => opt(g.id, `${g.parent ? '　' : ''}#${g.name}`, ui.cat))}</optgroup>` : ''}</select>
       </div>
       <div id="hist">${histBody()}</div>`;
   },
@@ -116,7 +116,7 @@ const views = {
     const n = new Map(); for (const t of S.txs()) for (const m of t.marks) n.set(m, (n.get(m) || 0) + 1);
     const at = (id) => [...S.categories().flatMap((c) => [c, ...c.genres, ...c.genres.flatMap((g) => g.subs)])].filter((x) => x.marks?.includes(id)).map((x) => x.name).join('・');
     return h`${head('集計タグ', 'settings')}<p class="note">カテゴリの分け方はそのままで、「税金」「旅行」のように横断して集計できます。カテゴリに付けると、その下のこれまでとこれからの記録すべてに付きます。記録1件ずつの付け外しは、記録の編集画面でできます。</p>
-      <section class="card"><header><h2>集計タグ</h2><button class="btn sm" data-a="mk-new">追加</button></header>${S.groups().length ? h`<div class="rows">${S.groups().map((g) => h`<button class="row" data-a="mk-edit" data-id="${g.id}"><span class="mid"><span class="t">#${g.name}</span><span class="s">${at(g.id) || 'カテゴリには付いていません'}</span></span><span class="amt num"><small>${n.get(g.id) || 0}件</small></span></button>`)}</div>` : h`<p class="sub">まだありません。</p>`}</section>`;
+      <section class="card"><header><h2>集計タグ</h2><button class="btn sm" data-a="mk-new">追加</button></header>${S.groups().length ? h`<div class="rows">${S.groups().map((g) => h`<button class="row ${g.hidden ? 'dim' : ''} ${g.parent ? 'kid' : ''}" data-a="mk-edit" data-id="${g.id}"><span class="mid"><span class="t">#${g.name}${g.hidden ? '（入力に出さない）' : ''}</span>${g.parent && !at(g.id) ? '' : h`<span class="s">${at(g.id) || 'カテゴリには付いていません'}</span>`}</span><span class="amt num"><small>${n.get(g.id) || 0}件</small></span></button>`)}</div>` : h`<p class="sub">まだありません。</p>`}</section>`;
   },
   tidy() {
     const list = S.tidy(), u = ui.tidy, tabs = h`<div class="seg" role="group">${[['list', '1. 一覧を送る'], ['paste', '2. 整理案を反映']].map(([v, l]) => h`<button data-a="td-step" data-v="${v}" aria-pressed="${String(u.step === v)}">${l}</button>`)}</div>`;
@@ -212,13 +212,16 @@ const analysis = {
     const bar = (name, sum, count, base) => h`<span class="mid"><span class="t">${name}</span><span class="bar" style="display:block;--c:var(--c1)"><i style="width:${Math.max(0, L.percent(sum, base))}%"></i></span></span><span class="amt num">${yen(sum)}<small>${count}件</small></span>`;
     if (one) {
       const mine = tx.filter((t) => t.marks.includes(one.id)), by = L.groupSum(mine, (t) => t.subId || t.genreId || t.categoryId), base = L.positiveSum(by), all = S.txs().filter((t) => t.marks.includes(one.id));
+      const kids = gs.filter((g) => g.parent === one.id), counted = mine.filter((t) => !t.excluded), part = (list) => ({ sum: L.spent(list), count: list.length }), title = L.markLabels(gs)([one.id])[0];
+      const each = kids.map((k) => ({ k, ...part(counted.filter((t) => t.marks.includes(k.id))) })).sort((a, b) => b.sum - a.sum), rest = part(counted.filter((t) => !kids.some((k) => t.marks.includes(k.id))));
       const ms = (ui.span === 'year' ? L.yearMonths(ui.year, firstMonth()) : months12()).map((ym) => ({ ym, payment: L.spent(L.inRange(all, L.periodRange(ym))) }));
-      return h`${spanNav()}<section class="card"><header><h2>#${one.name}</h2><button class="btn sm" data-a="an-mark" data-id="">すべてのタグへ</button></header><p class="num" style="font-size:1.5rem;font-weight:700">${yen(L.spent(mine))}</p><div class="rows" style="margin-top:8px">${by.map((g) => { const n = S.node(g.key); return h`<div class="row">${bar(n ? `${S.node(n.path[0]).icon} ${n.path.map((x) => S.node(x).name).join(' › ')}` : '未分類', g.sum, g.count, base)}</div>`; })}</div>${mine.length ? '' : h`<p class="sub">この期間の記録はありません。</p>`}</section>
+      return h`${spanNav()}<section class="card"><header><h2>#${title}</h2><button class="btn sm" data-a="an-mark" data-id="">すべてのタグへ</button></header><p class="num" style="font-size:1.5rem;font-weight:700">${yen(L.spent(mine))}</p><div class="rows" style="margin-top:8px">${by.map((g) => { const n = S.node(g.key); return h`<div class="row">${bar(n ? `${S.node(n.path[0]).icon} ${n.path.map((x) => S.node(x).name).join(' › ')}` : '未分類', g.sum, g.count, base)}</div>`; })}</div>${mine.length ? '' : h`<p class="sub">この期間の記録はありません。</p>`}</section>
+        ${kids.length ? h`<section class="card"><header><h2>個別のタグの内訳</h2></header><div class="rows">${each.map(({ k, sum, count }) => h`<button class="row" data-a="an-mark" data-id="${k.id}">${bar(`#${k.name}`, sum, count, L.spent(mine))}</button>`)}${rest.count ? h`<div class="row">${bar('個別の指定なし', rest.sum, rest.count, L.spent(mine))}</div>` : ''}</div></section>` : ''}
         <section class="card"><header><h2>#${one.name}の推移（12か月）</h2></header>${columns(ms.map((m) => ({ ...m, label: `${Number(m.ym.slice(5))}月`, tip: `${mlabel(m.ym)}\n#${one.name} ${yen(m.payment)}` })))}</section>
         ${txGroups(mine.slice(0, ui.limit))}${mine.length > ui.limit ? h`<button class="btn" data-a="more">さらに表示</button>` : ''}`;
     }
-    const sums = gs.map((g) => { const m = tx.filter((t) => !t.excluded && t.marks.includes(g.id)); return { ...g, sum: L.spent(m), count: m.length }; }).sort((a, b) => b.sum - a.sum), total = L.spent(tx);
-    return h`${spanNav()}<section class="card"><header><h2>集計タグごとの支出</h2><a href="#/marks">タグの編集</a></header><p class="sub">1つの記録に複数のタグが付いたり、タグのない記録があったりするため、合計は支出の総額（${yen(total)}）と一致しません。棒の長さは、支出の総額に対する割合です。</p><div class="rows" style="margin-top:8px">${sums.map((g) => h`<button class="row" data-a="an-mark" data-id="${g.id}">${bar(`#${g.name}`, g.sum, g.count, total)}</button>`)}</div></section>`;
+    const sums = gs.map((g) => { const m = tx.filter((t) => !t.excluded && t.marks.includes(g.id)); return { ...g, sum: L.spent(m), count: m.length }; }), bySum = (a, b) => b.sum - a.sum, rows = sums.filter((g) => !g.parent).sort(bySum).flatMap((g) => [g, ...sums.filter((x) => x.parent === g.id).sort(bySum)]), total = L.spent(tx);
+    return h`${spanNav()}<section class="card"><header><h2>集計タグごとの支出</h2><a href="#/marks">タグの編集</a></header><p class="sub">1つの記録に複数のタグが付いたり、タグのない記録があったりするため、合計は支出の総額（${yen(total)}）と一致しません。棒の長さは、支出の総額に対する割合です。</p><div class="rows" style="margin-top:8px">${rows.map((g) => h`<button class="row ${g.parent ? 'kid' : ''}" data-a="an-mark" data-id="${g.id}">${bar(`#${g.name}`, g.sum, g.count, total)}</button>`)}</div></section>`;
   },
   cat() {
     const tx = spanTx(), gs = L.groupSum(tx, (t) => t.categoryId), total = gs.reduce((s, g) => s + g.sum, 0);
@@ -332,8 +335,14 @@ function catPicker(f) {
 const recent = (k) => [...new Set(S.txs().slice(0, 1500).map((t) => t[k]).filter(Boolean))].slice(0, 60);
 // 記録に付く集計タグ。カテゴリから付いている分は、はじめから選ばれている
 const catMarks = (f) => S.marksOn([f.categoryId, f.genreId, f.subId]);
-const markOn = (f, id) => !f.off.includes(id) && (f.own.includes(id) || catMarks(f).includes(id));
-const markPicker = (f) => (S.groups().length ? h`<div class="field marks"><span>集計タグ</span><div class="chips" role="group" aria-label="集計タグ">${S.groups().map((g) => h`<button data-a="mk-toggle" data-id="${g.id}" aria-pressed="${String(markOn(f, g.id))}">#${g.name}</button>`)}</div></div>` : '');
+const marksNow = (f) => S.effective([f.categoryId, f.genreId, f.subId], f.own, f.off);
+const markOn = (f, id) => marksNow(f).includes(id);
+// 親のタグが付いているときだけ、その下の個別のタグを並べる
+const markPicker = (f) => {
+  const on = marksNow(f), gs = S.groups().filter((g) => !g.hidden || on.includes(g.id)), chip = (g) => h`<button data-a="mk-toggle" data-id="${g.id}" aria-pressed="${String(on.includes(g.id))}">#${g.name}</button>`;
+  const kids = (g) => gs.filter((x) => x.parent === g.id), tops = gs.filter((g) => !g.parent);
+  return gs.length ? h`<div class="field marks"><span>集計タグ</span><div><div class="chips" role="group" aria-label="集計タグ">${tops.map(chip)}</div>${tops.filter((g) => on.includes(g.id) && kids(g).length).map((g) => h`<div class="chips subs" role="group" aria-label="${g.name}の個別のタグ">${kids(g).map(chip)}</div>`)}</div></div>` : '';
+};
 const common = (f) => h`${catPicker(f)}${markPicker(f)}
   ${field('お店', h`<input data-f="place" value="${f.place}" list="places" placeholder="任意" autocomplete="off"><datalist id="places">${recent('place').map((p) => h`<option value="${p}">`)}</datalist>`)}${field('品目', h`<input data-f="item" value="${f.item}" list="items" placeholder="任意" autocomplete="off"><datalist id="items">${recent('item').map((p) => h`<option value="${p}">`)}</datalist>`)}`;
 
@@ -412,8 +421,9 @@ const sheets = {
   },
   // 集計タグの名前と、付けるカテゴリ
   group(f) {
+    const tops = S.groups().filter((g) => !g.parent && g.id !== f.id), kids = S.groups().filter((g) => f.id && g.parent === f.id);
     const row = (n, level, up) => { const on = f.cats.has(n.id), kids = n.kids.length > 0, open = f.open.has(n.id); return h`<div class="mk-row" style="--lv:${level}"><button class="row pick" data-a="mk-cat" data-id="${n.id}" role="checkbox" aria-checked="${String(on || up)}" ${up && 'disabled'}><span class="ck" aria-hidden="true"></span><span class="mid"><span class="t">${level ? '' : `${n.icon} `}${n.name}</span></span></button>${kids ? h`<button class="btn sm" data-a="mk-open" data-id="${n.id}" aria-expanded="${String(open)}">${open ? '閉じる' : '中を見る'}</button>` : ''}</div>${open ? n.kids.map((k) => row(k, level + 1, up || on)) : ''}`; };
-    return shell(f.id ? '集計タグを編集' : '集計タグを追加', h`${field('名前', h`<input data-f="name" value="${f.name}" placeholder="例: 税金" ${f.id ? '' : raw('autofocus')}>`)}<h2 style="margin:18px 0 4px">付けるカテゴリ</h2><p class="sub">選んだカテゴリの下にある、これまでとこれからの記録すべてに付きます。選ばずに、記録1件ずつに付けることもできます。</p><div class="rows">${S.categories().map((c) => row(S.node(c.id), 0, false))}</div>`,
+    return shell(`${f.parent ? '個別のタグ' : '集計タグ'}を${f.id ? '編集' : '追加'}`, h`${field('名前', h`<input data-f="name" value="${f.name}" placeholder="${f.parent ? '例: 1号車' : '例: 税金'}" ${f.id ? '' : raw('autofocus')}>`)}${tops.length && !kids.length ? field('親のタグ', h`<select data-f="parent" data-redraw>${option('', 'なし', f.parent)}${tops.map((g) => option(g.id, `#${g.name}`, f.parent))}</select>`) : ''}${field('表示', h`<span style="display:flex;align-items:center;gap:10px"><input type="checkbox" data-f="hidden" ${f.hidden && 'checked'}>入力画面に出さない</span>`)}${f.parent ? h`<p class="sub" style="margin-top:10px">この個別のタグを付けた記録は、「#${groupName(f.parent)}」にも自動で数えます。削除すると、「#${groupName(f.parent)}」だけが付いた記録になります。</p>` : ''}${f.id && !f.parent ? h`<h2 style="margin:18px 0 4px">個別のタグ</h2><p class="sub">車1台ずつのように、「#${f.name}」の中を分けて集計できます。${kids.length ? `今は${kids.map((k) => k.name).join('・')}があります。` : ''}</p><button class="btn sm" style="margin-top:10px" data-a="mk-new" data-id="${f.id}">個別のタグを追加</button>` : ''}<h2 style="margin:18px 0 4px">付けるカテゴリ</h2><p class="sub">選んだカテゴリの下にある、これまでとこれからの記録すべてに付きます。選ばずに、記録1件ずつに付けることもできます。</p><div class="rows">${S.categories().map((c) => row(S.node(c.id), 0, false))}</div>`,
       f.id && h`<div class="sh-foot"><button class="btn danger" data-a="mk-del">削除</button><button class="btn pri" data-a="submit">保存</button></div>`);
   },
   // カテゴリの移動・統合・削除
@@ -445,6 +455,13 @@ function checkKids(f, label) {
   const named = list.filter((g) => g.name), names = named.map((g) => g.name), same = names.find((x, i) => names.indexOf(x) !== i);
   if (same) { toast(`${label}「${same}」が2つあります`); return null; }
   return named;
+}
+async function saveGroupForm(f) {
+  const name = f.name.replace(/[;#＃>＞]/g, '').trim();
+  if (!name) { toast('名前を入力してください'); return false; }
+  if (S.groups().some((g) => g.id !== f.id && g.name === name)) { toast(`「${name}」はすでにあります`); return false; }
+  await S.saveGroup({ id: f.id, name, parent: f.parent || null, hidden: f.hidden, cats: f.cats });
+  return true;
 }
 async function saveMid(f) {
   const name = f.name.trim(), cat = S.catMap().get(f.catId), subs = checkKids(f, '小カテゴリ');
@@ -492,10 +509,8 @@ async function submit(next) {
       toast(n ? `保存し、${n}件を記録しました` : '保存しました');
     }
   } else if (f.kind === 'group') {
-    const name = f.name.replace(/[;#＃]/g, '').trim();
-    if (!name) return toast('名前を入力してください');
-    if (S.groups().some((g) => g.id !== f.id && g.name === name)) return toast(`「${name}」はすでにあります`);
-    await S.saveGroup({ id: f.id, name, cats: f.cats });
+    if (!await saveGroupForm(f)) return;
+    if (f.back) { render(true); return actions['mk-edit']({ id: f.back }); }
   } else if (f.kind === 'mid') { if (!await saveMid(f)) return; render(true); return openCat(f.catId);
   } else if (f.kind === 'cat') { if (!await saveCat(f)) return; }
   closeSheet(); render();
@@ -561,15 +576,22 @@ const actions = {
   'dup-tx': () => { const { id, createdAt, recurringId, importId, ...o } = form; openSheet({ ...o, date: today() }); toast('複製しました。内容を確認して保存してください'); },
   // カテゴリ
   'mk-toggle': (d) => {
-    const f = form, id = d.id, cat = catMarks(f).includes(id);
-    if (markOn(f, id)) { f.own = f.own.filter((x) => x !== id); if (cat) f.off = [...f.off, id]; } else { f.off = f.off.filter((x) => x !== id); if (!cat) f.own = [...f.own, id]; }
+    const f = form, g = S.groups().find((x) => x.id === d.id);
+    if (markOn(f, g.id)) {
+      const ids = [g.id, ...S.groups().filter((x) => x.parent === g.id).map((x) => x.id)], cat = catMarks(f);
+      f.own = f.own.filter((x) => !ids.includes(x)); f.off = [...new Set([...f.off, ...ids.filter((x) => cat.includes(x))])];
+    } else {
+      f.off = f.off.filter((x) => x !== g.id && x !== g.parent);
+      if (!markOn(f, g.id)) f.own = [...f.own, g.id];
+    }
     drawSheet();
   },
-  'mk-new': () => openSheet({ kind: 'group', name: '', cats: new Set(), open: new Set() }),
+  // 個別のタグを足すときは、開いている親のタグの変更を先に保存し、足したあとに親の画面へ戻る
+  'mk-new': async (d) => { if (d.id && !await saveGroupForm(form)) return; openSheet({ kind: 'group', name: '', back: d.id, parent: d.id || '', hidden: false, cats: new Set(), open: new Set() }); },
   'mk-edit': (d) => {
     const has = (n) => !!n.marks?.includes(d.id), cats = new Set(), open = new Set();
     const walk = (n) => { if (has(n)) { cats.add(n.id); n.path.slice(0, -1).forEach((x) => open.add(x)); } n.kids.forEach(walk); };
-    S.categories().forEach((c) => walk(S.node(c.id))); openSheet({ kind: 'group', id: d.id, name: groupName(d.id), cats, open });
+    S.categories().forEach((c) => walk(S.node(c.id))); const g = S.groups().find((x) => x.id === d.id); openSheet({ kind: 'group', id: d.id, name: g.name, parent: g.parent || '', hidden: !!g.hidden, cats, open });
   },
   'mk-cat': (d) => { form.cats.has(d.id) ? form.cats.delete(d.id) : form.cats.add(d.id); drawSheet(); },
   'mk-open': (d) => { form.open.has(d.id) ? form.open.delete(d.id) : form.open.add(d.id); drawSheet(); },

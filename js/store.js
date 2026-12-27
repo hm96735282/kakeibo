@@ -102,6 +102,7 @@ export const node = (id) => view().nodes.get(id);
 // 集計タグの一覧と、カテゴリの並び [大, 中, 小のID] から付く集計タグ
 export const groups = () => view().groups;
 export const marksOn = (path) => view().marksOn(path.filter(Boolean));
+export const effective = (path, own, off) => view().effective(path.filter(Boolean), own, off);
 export const catMap = () => memo('catm', () => new Map(categories().map((c) => [c.id, c])));
 export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r && !r.deleted ? r.data.value : d; };
 
@@ -146,7 +147,7 @@ const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map((
 //   どちらもなければ、下のカテゴリごと削除だけ行う
 // まとめて移すときは、これまで付いていた集計タグが外れないように、移動元から受け継いでいた分をそのカテゴリに付ける
 export function relocate(id, { under, into, keepKids }, picks) {
-  const keepMarks = (n, dest, own) => { const has = marksOn(dest.path), all = [...new Set([...marksOn(n.path.slice(0, -1)).filter((x) => !has.includes(x)), ...(n.marks || []).filter((x) => own || !has.includes(x))])]; return all.length || n.marks ? { marks: all } : {}; };
+  const keepMarks = (n, dest, own) => { const has = marksOn(dest.path), all = [...new Set([...view().rawMarks(n.path.slice(0, -1)).filter((x) => !has.includes(x)), ...(n.marks || []).filter((x) => own || !has.includes(x))])]; return all.length || n.marks ? { marks: all } : {}; };
   const list = new Map(), next = new Map(), set = (n, data) => list.set(n.id, tagRec(n.id, data));
   const order = (p) => { const o = next.get(p.id) ?? (p.kids.at(-1)?.order ?? -1) + 1; next.set(p.id, o + 1); return o; };
   const merge = (n, to, keep) => { set(n, { into: [to.id], ...keepMarks(n, to, false) }); n.kids.forEach((k) => (keep ? put1(k, to) : merge(k, to, false))); };
@@ -159,15 +160,22 @@ export function relocate(id, { under, into, keepKids }, picks) {
 }
 // ---------- 集計タグ ----------
 // 名前と、付けるカテゴリ（cats: カテゴリのIDの集まり）をまとめて保存する
-export function saveGroup({ id = `t-${uid()}`, name, cats }) {
-  const list = [{ id, kind: 'tag', data: recs.has(id) ? { ...recs.get(id).data, name } : { name, group: true, parent: null, order: Math.max(-1, ...groups().map((g) => g.order ?? 0)) + 1 } }];
+// parent: 親の集計タグ。hidden: 入力画面に出さない（手放した車など）
+export function saveGroup({ id = `t-${uid()}`, name, parent = null, hidden = false, cats }) {
+  const old = recs.get(id)?.data, data = { ...(old || { group: true, order: Math.max(-1, ...groups().map((g) => g.order ?? 0)) + 1 }), name, parent };
+  if (hidden) data.hidden = true; else delete data.hidden;
+  const list = [{ id, kind: 'tag', data }];
   for (const n of view().nodes.values()) {
     const had = (n.marks || []).includes(id), has = cats.has(n.id);
     if (had !== has) list.push(tagRec(n.id, { marks: has ? [...(n.marks || []), id] : n.marks.filter((x) => x !== id) }));
   }
   return change(list);
 }
-export const removeGroup = (id) => change([{ ...tagRec(id), deleted: true }]);
+// 個別のタグを消したときは、記録もカテゴリも親のタグに数え続ける。親を消したときは、個別のタグを単独のタグとして残す
+export function removeGroup(id) {
+  const all = groups(), { parent } = all.find((g) => g.id === id);
+  return change(parent ? [tagRec(id, { into: [parent] })] : [{ ...tagRec(id), deleted: true }, ...all.filter((g) => g.parent === id).map((g) => tagRec(g.id, { parent: null }))]);
+}
 // ---------- Claudeで過去の記録を整理する ----------
 // 番号と記録の対応は、この端末の中だけに置く。保存や受け渡しのファイルには入れない
 export const tidy = () => meta.tidy;

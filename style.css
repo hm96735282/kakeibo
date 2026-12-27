@@ -206,3 +206,5 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .field.marks{align-items:start;padding:12px 0 0}.field.marks>span{line-height:36px}
 .mk-row{display:flex;align-items:center;gap:8px;padding-left:calc(var(--lv)*26px);padding-right:16px;border-bottom:1px solid var(--line)}
 .mk-row .row{flex:1;min-width:0;border:0}.mk-row .btn{flex:none}.mk-row .pick:disabled{opacity:.55}
+.row.kid{padding-left:40px}
+.field.marks .chips.subs{margin-bottom:12px}
