@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { exportDue, findPath, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, templateChanges, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { exportDue, findPath, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, templateAdditions, templateChanges, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
@@ -70,9 +70,11 @@ export async function init() {
   idb = await openDB();
   await loadAll();
   await migrate();
-  if (!recs.size) {
-    // どの端末も同じIDの初期カテゴリから始める。更新時刻を最古にして、直した内容が必ず優先されるようにする
-    const rows = (await template()).map((r) => ({ ...r, updatedAt: 1, deleted: false, dirty: 0 }));
+  // どの端末も同じIDの初期カテゴリから始める。更新時刻を最古にして、直した内容が必ず優先されるようにする。
+  // あとから構成に足した分も同じ形で加える。読み込めなかったときは次に開いたときに足す
+  const add = recs.size ? templateAdditions(await template().catch(() => []), recs) : await template();
+  if (add.length) {
+    const rows = add.map((r) => ({ ...r, updatedAt: 1, deleted: false, dirty: 0 }));
     await write((s) => rows.forEach((r) => s.put(r)));
     rows.forEach((r) => recs.set(r.id, r));
   }

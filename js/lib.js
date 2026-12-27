@@ -263,6 +263,14 @@ export function exportCSV(tx, cats, groups = []) {
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
+// 用意した構成にあとから足したカテゴリと集計タグのうち、この端末にまだないもの。
+// 本人が消したものは記録（deleted）が残っているので戻さない。同じ場所に同じ名前のものを自分で作ってあれば足さない
+export function templateAdditions(template, recs) {
+  const tags = [...recs.values()].filter((r) => r.kind === 'tag' && !r.deleted);
+  if (!tags.some((r) => /^k\d+$/.test(r.id))) return []; // まだ以前の構成
+  const taken = new Set(tags.map((r) => JSON.stringify([!!r.data.group, r.data.parent || null, r.data.name])));
+  return template.filter((r) => !recs.has(r.id) && !taken.has(JSON.stringify([!!r.data.group, r.data.parent || null, r.data.name])));
+}
 // 用意した構成に入れ替える変更を作る。記録・繰り返し・今のカテゴリと集計タグは削除にする（受け渡し先にも伝わる）
 // 車1台ずつのように自分で作った個別の集計タグは、同じ名前の親がある場合だけ、その下に残す
 export function templateChanges(template, now) {
