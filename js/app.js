@@ -712,6 +712,7 @@ const actions = {
     if (touch && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }).catch(() => {}); return; }
     download(file);
   },
+  'csv-tags': async () => { const { text, makes } = form.csv; for (const { make } of makes) if (!S.groups().some((g) => g.parent === make.parent && g.name === make.name)) await S.saveGroup({ ...make, cats: new Set() }); closeSheet(); render(true); previewCSV(text); },
   'undo-import': (d) => { const ids = S.txs().filter((t) => t.importId === d.id).map((t) => t.id); confirmSheet('読み込みを取り消しますか？', `読み込んだ${ids.length}件の記録を削除します。`, '取り消す', async () => { await S.remove(ids); render(); toast(`${ids.length}件を取り消しました`); }); },
 };
 async function run(name, data) { try { await actions[name]?.(data); } catch (e) { console.error(e); toast(e.message || '処理できませんでした'); } }
@@ -739,6 +740,18 @@ sheet.addEventListener('change', (e) => {
 main.addEventListener('input', (e) => { if (e.target.dataset.i === 'q') { ui.q = e.target.value; ui.limit = 300; $('#hist').innerHTML = histBody(); }
   if (e.target.dataset.i === 'td-q') { ui.tidy.q = e.target.value; ui.tidy.max = 100; drawTidyRows(); }
   if (e.target.dataset.i === 'td-paste') { ui.tidy.paste = e.target.value; } });
+// CSVを読み込む前に、件数・合計・今の構成にない名前を見せる
+function previewCSV(text) {
+  const r = L.importCSV(text, { cats: S.catMap(), exists: S.live, uid: S.uid, groups: S.groups() });
+  const skip = `${r.ignored ? `支出ではない${r.ignored}件は取り込みません。` : ''}${r.skipped.length ? `読み込めない行: ${r.skipped.length}件（${r.skipped.slice(0, 3).join('、')}${r.skipped.length > 3 ? ' ほか' : ''}）。` : ''}`;
+  if (!r.added && !r.unknown.length) { toast(`新しく読み込む記録はありません。${r.duplicated ? `${r.duplicated}件はすでにあります。` : ''}${skip}`); return; }
+  const p = (t) => (t ? h`<p style="margin-bottom:10px">${t}</p>` : '');
+  const bad = r.unknown.length ? h`<h3 style="margin:14px 0 6px">今の構成にない名前</h3>${p(`次の名前を含む${r.unknownRows}件は読み込みません。CSVの名前を直すか、同じ名前のカテゴリや集計タグを作ってから、同じCSVをもう一度選ぶと、この分だけを追加できます。`)}<div class="rows unknown">${r.unknown.slice(0, 200).map((x) => h`<div class="row"><span class="mid"><span class="t">${x.name}</span><span class="s">${x.type}・最初は${x.line}行目</span></span><span class="amt num"><small>${x.count}件</small></span></div>`)}</div>${r.unknown.length > 200 ? p(`ほか${r.unknown.length - 200}種類`) : ''}` : '';
+  const makes = r.unknown.filter((x) => x.make), mk = makes.length ? h`<div class="note" style="margin:0 0 12px">個別の集計タグ「${makes.map((x) => x.name).join('」「')}」がまだありません。<br><button class="btn sm" style="margin-top:8px" data-a="csv-tags">このタグを作って、もう一度確かめる</button></div>` : '';
+  const text1 = h`${p(h`CSV全体: ${r.all}件　合計 ${yen(r.allTotal)}`)}${r.added ? p(h`読み込む分: ${r.added}件　${r.from.replaceAll('-', '/')}〜${r.to.replaceAll('-', '/')}　合計 ${yen(r.total)}`) : ''}${p(r.duplicated ? `すでにある${r.duplicated}件は飛ばします。` : '')}${p(skip)}${p(r.blank ? `カテゴリが空の${r.blank}件は「未分類」になります。` : '')}${p(r.partial ? `${r.partial}件は、下の階層が空のまま読み込みます。` : '')}${r.added ? p('あとから取り消すこともできます。') : ''}${mk}${bad}`;
+  confirmSheet(r.added ? `${r.added}件を読み込みますか？` : '読み込める記録がありません', text1, r.added ? '読み込む' : '', async () => { await S.put(r.records); render(); toast(`${r.added}件を読み込みました`); });
+  form.csv = { text, makes };
+}
 main.addEventListener('change', async (e) => {
   const el = e.target, k = el.dataset.i;
   if (k === 'refund') { ui.refund = el.value; ui.limit = 300; $('#hist').innerHTML = histBody(); return; }
@@ -765,14 +778,7 @@ main.addEventListener('change', async (e) => {
     if (k === 'csv' && el.files[0]) {
       const buf = await el.files[0].arrayBuffer(); let text;
       try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('shift_jis').decode(buf); }
-      const r = L.importCSV(text, { cats: S.catMap(), exists: S.live, uid: S.uid, groups: S.groups() });
-      const skip = `${r.ignored ? `支出ではない${r.ignored}件は取り込みません。` : ''}${r.skipped.length ? `読み込めない行: ${r.skipped.length}件（${r.skipped.slice(0, 3).join('、')}${r.skipped.length > 3 ? ' ほか' : ''}）。` : ''}`;
-      el.value = '';
-      if (!r.added && !r.unknown.length) { toast(`新しく読み込む記録はありません。${r.duplicated ? `${r.duplicated}件はすでにあります。` : ''}${skip}`); return; }
-      const p = (t) => (t ? h`<p style="margin-bottom:10px">${t}</p>` : '');
-      const bad = r.unknown.length ? h`<h3 style="margin:14px 0 6px">今の構成にない名前</h3>${p(`次の名前を含む${r.unknownRows}件は読み込みません。CSVの名前を直すか、同じ名前のカテゴリや集計タグを作ってから、同じCSVをもう一度選ぶと、この分だけを追加できます。`)}<div class="rows unknown">${r.unknown.slice(0, 200).map((x) => h`<div class="row"><span class="mid"><span class="t">${x.name}</span><span class="s">${x.type}・最初は${x.line}行目</span></span><span class="amt num"><small>${x.count}件</small></span></div>`)}</div>${r.unknown.length > 200 ? p(`ほか${r.unknown.length - 200}種類`) : ''}` : '';
-      const text1 = h`${p(h`CSV全体: ${r.all}件　合計 ${yen(r.allTotal)}`)}${r.added ? p(h`読み込む分: ${r.added}件　${r.from.replaceAll('-', '/')}〜${r.to.replaceAll('-', '/')}　合計 ${yen(r.total)}`) : ''}${p(r.duplicated ? `すでにある${r.duplicated}件は飛ばします。` : '')}${p(skip)}${p(r.blank ? `カテゴリが空の${r.blank}件は「未分類」になります。` : '')}${p(r.partial ? `${r.partial}件は、下の階層が空のまま読み込みます。` : '')}${r.added ? p('あとから取り消すこともできます。') : ''}${bad}`;
-      confirmSheet(r.added ? `${r.added}件を読み込みますか？` : '読み込める記録がありません', text1, r.added ? '読み込む' : '', async () => { await S.put(r.records); render(); toast(`${r.added}件を読み込みました`); });
+      el.value = ''; previewCSV(text);
     }
   } catch (err) { toast(err.message); el.value = ['csv', 'pack', 'rollback'].includes(k) ? '' : el.value; }
 });

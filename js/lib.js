@@ -287,7 +287,8 @@ export function hash(s) {
   return (b >>> 0).toString(16).padStart(8, '0') + (a >>> 0).toString(16).padStart(8, '0');
 }
 // CSVを取り込み用のレコードに変換する。同じ行は同じIDになるので、二重に取り込まれない。
-// カテゴリと集計タグは、今あるものと名前で対応づける。ない名前の行は取り込まず、unknown に名前ごとにまとめて返す
+// カテゴリと集計タグは、今あるものと名前で対応づける。ない名前の行は取り込まず、unknown に名前ごとにまとめて返す。
+// 親がある個別の集計タグ（「車 > 1号車」など）は make に作り方を入れ、画面で作ってから読み直せるようにする
 // CSVを1行ずつ読む。支出でない行は ignored、読めない行は skip に理由が入る
 export function readCSV(text) {
   const rows = parseCSV(text), head = (rows.shift() || []).map((h) => h.replace(/^\uFEFF/, '').trim()), col = (n) => head.indexOf(n), seen = new Map();
@@ -336,10 +337,11 @@ export function importCSV(text, { cats, exists, uid, groups = [] }) {
     if (exists(id)) { res.duplicated++; return; }
     const names = [v('カテゴリ'), v('カテゴリの内訳'), v('小カテゴリ')], path = names.some(Boolean) ? findCat(names) : [];
     const marks = v('集計タグ').split(/[;；]/).map((x) => x.trim()).filter(Boolean).map((name) => ({ name, tag: findTag(name) }));
-    const bad = [...(path ? [] : [['カテゴリ', names.map((x) => x || '（空）').join(' > ').replace(/( > （空）)+$/, '')]]), ...marks.filter((m) => !m.tag).map((m) => ['集計タグ', m.name])];
+    const upOf = (n) => { const [a, b] = n.split(/[>＞›]/).map((x) => x.trim()), top = b && find(groups.filter((g) => !g.parent), a); return top ? { parent: top.id, name: b } : null; };
+    const bad = [...(path ? [] : [['カテゴリ', names.map((x) => x || '（空）').join(' > ').replace(/( > （空）)+$/, '')]]), ...marks.filter((m) => !m.tag).map((m) => ['集計タグ', m.name, upOf(m.name)])];
     if (bad.length) {
       res.unknownRows++;
-      for (const [type, name] of bad) { const k = `${type}\u0001${name}`, x = unknown.get(k) || { type, name, count: 0, line }; x.count++; unknown.set(k, x); }
+      for (const [type, name, make] of bad) { const k = `${type}\u0001${name}`, x = unknown.get(k) || { type, name, count: 0, line, ...(make && { make }) }; x.count++; unknown.set(k, x); }
       return;
     }
     const [c, g, u] = path;
