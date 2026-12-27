@@ -170,6 +170,9 @@ export const colorOf = (id, color) => { const n = /^k\d+$/.test(id) ? Number(id.
 // 新しい大カテゴリには、まだ使っていない色を付ける
 export const freeColor = (cats) => COLORS.find((n) => !cats.some((c) => c.color === n)) ?? COLORS[cats.length % COLORS.length];
 
+// 会社から後で払い戻される、出張の交通費（k10-1）と宿泊費（k10-2）
+export const refundByDefault = (t) => ['k10-1', 'k10-2'].includes(t.genreId);
+
 // ---------- 未保存の変更 ----------
 const sameData = (a, b) => Object.keys({ ...a, ...b }).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 // add: 追加, edit: 変更, del: 削除, same: 変えたあとで元に戻したもの。
@@ -235,7 +238,7 @@ export function pendingReminders(list, done, now) {
 
 // ---------- MacとiPhoneの受け渡しファイル ----------
 const KINDS = ['tx', 'tag', 'account', 'category', 'budget', 'recurring', 'reminder', 'setting'];
-// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=あり, done=済み）。版7から毎月の入力のリマインド。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
+// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=払い戻しあり。以前の done=済みも、払い戻しありとして読む）。版7から毎月の入力のリマインド。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
 export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 7, from, createdAt,
   records: records.map(({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted })) });
 export function unpackRecords(text) {

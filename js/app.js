@@ -11,7 +11,7 @@ const { yen, today } = L;
 const firstMonth = () => (S.setting('yearType', 'calendar') === 'fiscal' ? 4 : 1);
 const yearName = (y) => `${y}年${firstMonth() === 1 ? '' : '度'}`;
 const curPeriod = () => L.periodOf(today());
-const ui = { refund: '',
+const ui = { refund: '', noRefund: false, mark: '', trendMark: '',
   period: null, year: null, hist: 'list', q: '', cat: '', day: null,
   an: 'cat', span: 'month', trend: 'month', trendCat: '', anCat: null, anGenre: null, anMark: null, limit: 300,
   tidy: { step: 'list', q: '', max: 100, copied: new Set(), view: null, paste: '', plan: null, off: new Set(), pmax: 200, undo: null },
@@ -41,6 +41,7 @@ function toast(msg, action) {
 }
 const mlabel = (ym) => { const [y, m] = ym.split('-'); return `${y}年${Number(m)}月`; };
 const dlabel = (d) => `${Number(d.slice(5, 7))}月${Number(d.slice(8))}日（${'日月火水木金土'[L.weekday(d)]}）`;
+const fulldate = (d) => `${d.slice(0, 4) !== today().slice(0, 4) ? `${d.slice(0, 4)}年` : ''}${dlabel(d)}`; // 今年以外は年も付ける
 const when = (ms) => (ms ? new Date(ms).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'まだありません');
 const head = (title, back) => h`<div class="head"><div class="left">${back && h`<a class="back" href="#/${back}" aria-label="戻る">${icon('left')}</a>`}<h1>${title}</h1></div>${syncPill()}</div>${banner()}`;
 const FREQ = { daily: '毎日', weekly: '毎週', monthly: '毎月' };
@@ -56,22 +57,34 @@ const yearNav = () => h`<div class="period"><button data-a="year" data-n="-1" ar
 const seg = (key, cur, opts) => h`<div class="seg" role="group">${opts.map(([v, l]) => h`<button data-a="set" data-k="${key}" data-v="${v}" aria-pressed="${String(cur === v)}">${l}</button>`)}</div>`;
 
 const groupName = (id) => S.groups().find((g) => g.id === id)?.name || '';
-// 払い戻しの印。支出の合計には影響しない
-const REFUND = { wait: '払い戻しあり', done: '払い戻し済み' };
-function txRow(t) {
+// 払い戻しの印（なしか、払い戻しあり）。ふだんは支出の合計に影響しない
+const REFUND = { wait: '払い戻しあり' };
+// 合計に数える記録。noRefund は「払い戻しを除く」ボタンの状態で、どの画面でも同じものを使う
+const counts = (t) => !t.excluded && !(ui.noRefund && t.refund);
+const spent = (tx) => L.spent(tx.filter(counts)), groupSum = (tx, key) => L.groupSum(tx.filter(counts), key);
+const netButton = () => h`<div class="net"><button data-a="net" aria-pressed="${String(ui.noRefund)}">${ui.noRefund ? '払い戻しありを除いて集計中' : '払い戻しありを除く'}</button></div>`;
+// date は、日付の見出しがない一覧（ホームの最近の記録）で日付も出すとき true
+function txRow(t, date) {
   const c = S.catMap().get(t.categoryId), g = S.node(t.genreId), u = S.node(t.subId);
   const title = c?.name || '未分類';
-  return h`<button class="row ${t.excluded ? 'dim' : ''}" data-a="edit" data-id="${t.id}">${catIcon(c)}<span class="mid"><span class="t">${title}${g && ` › ${g.name}`}${u && ` › ${u.name}`}</span><span class="s">${[t.place, t.item, t.memo].filter(Boolean).join('・')}</span>${t.marks.length ? h`<span class="s tags">${L.markLabels(S.groups())(t.marks).map((x) => `#${x}`).join(' ')}</span>` : ''}</span><span class="amt num">${yen(t.amount)}${t.excluded ? h`<small>集計外</small>` : ''}${t.refund ? h`<small class="refund ${t.refund}">${REFUND[t.refund]}</small>` : ''}</span></button>`;
+  return h`<button class="row ${counts(t) ? '' : 'dim'}" data-a="edit" data-id="${t.id}">${catIcon(c)}<span class="mid"><span class="t">${title}${g && ` › ${g.name}`}${u && ` › ${u.name}`}</span><span class="s">${[date && fulldate(t.date), t.place, t.item, t.memo].filter(Boolean).join('・')}</span>${t.marks.length ? h`<span class="s tags">${L.markLabels(S.groups())(t.marks).map((x) => `#${x}`).join(' ')}</span>` : ''}</span><span class="amt num">${yen(t.amount)}${t.excluded ? h`<small>集計外</small>` : ''}${t.refund ? h`<small class="refund ${t.refund}">${REFUND[t.refund]}</small>` : ''}</span></button>`;
 }
 function txGroups(list) {
   const days = new Map();
   for (const t of list) { if (!days.has(t.date)) days.set(t.date, []); days.get(t.date).push(t); }
   return [...days].map(([d, ts]) => {
-    const s = L.spent(ts);
-    return h`<div class="day"><span>${d.slice(0, 4) !== today().slice(0, 4) && `${d.slice(0, 4)}年`}${dlabel(d)}</span><span class="sub num">${s ? yen(s) : ''}</span></div><div class="card"><div class="rows">${ts.map(txRow)}</div></div>`;
+    const s = spent(ts);
+    return h`<div class="day"><span>${fulldate(d)}</span><span class="sub num">${s ? yen(s) : ''}</span></div><div class="card"><div class="rows">${ts.map((t) => txRow(t))}</div></div>`;
   });
 }
 
+// これまでの出張の記録に「払い戻しあり」を付ける、1度だけの案内。済んだら出さない
+let refundDone = null;
+function refundCard() {
+  if (refundDone) return h`<section class="card"><h2>出張の記録${refundDone.count}件を「払い戻しあり」にしました</h2><p class="sub" style="margin:6px 0 12px">「元に戻す」は、この画面を開いている間だけ使えます。1件ずつなら、記録の編集画面でいつでも変えられます。</p><div class="btns"><button class="btn" data-a="refund-undo">元に戻す</button><button class="btn pri" data-a="refund-ok">閉じる</button></div></section>`;
+  const list = S.refundTargets(); if (!list.length) return '';
+  return h`<section class="card"><h2>これまでの出張の記録を「払い戻しあり」にする</h2><p class="sub" style="margin:6px 0 12px">「出張」の交通費と宿泊費で、払い戻しの印がない${list.length.toLocaleString()}件が対象です。</p><button class="btn pri" data-a="refund-all">確認する</button></section>`;
+}
 // まだ入力していない毎月の支出。入力するか「なし」にするまで残す
 function pendingCard() {
   const list = S.pending(); if (!list.length) return '';
@@ -84,26 +97,26 @@ function pendingCard() {
 const views = {
   home() {
     const other = S.isMac ? 'iPhone' : 'Mac', start = S.isOldSet() ? h`<section class="card"><h2>カテゴリが以前の構成です</h2><p class="sub" style="margin:6px 0 12px">${other}が新しい構成になっていれば、${other}の家計簿で作ったファイルを読み込むと、この${S.isMac ? 'Mac' : 'iPhone'}もカテゴリと記録がそろいます。</p><button class="btn pri" data-a="go" data-v="transfer">ファイルを読み込む画面へ</button></section>` : '';
-    const range = L.periodRange(ui.period), tx = L.inRange(S.txs(), range), s = L.spent(tx);
-    const cats = L.groupSum(tx, (t) => t.categoryId);
-    return h`${head('ホーム')}${start}${pendingCard()}${periodNav()}<div class="grid2"><div>
-      <section class="card hero"><p class="sub">支出</p><p class="big num">${yen(s)}</p></section>
+    const range = L.periodRange(ui.period), tx = L.inRange(S.txs(), range), s = spent(tx), back = tx.filter((t) => t.refund && !t.excluded);
+    const cats = groupSum(tx, (t) => t.categoryId);
+    return h`${head('ホーム')}${start}${refundCard()}${pendingCard()}${periodNav()}${netButton()}<div class="grid2"><div>
+      <section class="card hero"><p class="sub">支出${ui.noRefund ? '（払い戻しありを除く）' : ''}</p><p class="big num">${yen(s)}</p>${back.length ? h`<p class="sub num">${ui.noRefund ? '除いた' : 'うち'}払い戻しあり ${yen(L.spent(back))}（${back.length}件）</p>` : ''}</section>
       <section class="card"><header><h2>${Number(ui.period.slice(5))}月の支出</h2><a href="#/analysis">分析</a></header>${cats.length ? h`${catDonut(cats, '支出', s)}<div class="legend-rows">${legendRows(cats)}</div>` : h`<p class="sub">この月の支出はまだありません。</p>`}</section>
       </div><div>
-      <section class="card"><header><h2>最近の記録</h2><a href="#/history">履歴</a></header>${tx.length ? h`<div class="rows">${tx.slice(0, 8).map(txRow)}</div>` : h`<div class="empty"><p>まだ記録がありません。</p><p style="margin-top:12px"><button class="btn pri" data-a="add">最初の記録を入力する</button></p></div>`}</section>
+      <section class="card"><header><h2>最近の記録</h2><a href="#/history">履歴</a></header>${tx.length ? h`<div class="rows">${tx.slice(0, 8).map((t) => txRow(t, true))}</div>` : h`<div class="empty"><p>まだ記録がありません。</p><p style="margin-top:12px"><button class="btn pri" data-a="add">最初の記録を入力する</button></p></div>`}</section>
       </div></div>`;
   },
   history() {
     const opt = (v, l, cur) => h`<option value="${v}" ${v === cur && 'selected'}>${l}</option>`;
-    return h`${head('履歴')}${seg('hist', ui.hist, [['list', '月ごと'], ['all', '全期間'], ['cal', 'カレンダー']])}
+    return h`${head('履歴')}${seg('hist', ui.hist, [['list', '月ごと'], ['all', '全期間'], ['cal', 'カレンダー']])}${netButton()}
       <div class="filters"><div class="search"><input type="search" data-i="q" value="${ui.q}" placeholder="お店・品目・メモ・金額で全期間を検索" aria-label="検索"></div>
-      <select data-i="cat" aria-label="カテゴリで絞り込む">${catOptions(ui.cat)}</select>
+      ${catFilters('cat', 'mark')}
       <select data-i="refund" aria-label="払い戻しで絞り込む">${opt('', '払い戻し: 指定なし', ui.refund)}${Object.entries(REFUND).map(([v, l]) => opt(v, l, ui.refund))}</select></div>
       <div id="hist">${histBody()}</div>`;
   },
   analysis() {
     const tabs = seg('an', ui.an, [['cat', 'カテゴリ'], ['trend', '推移'], ['year', '年間表'], ['by', 'お店'], ['mark', 'タグ']]);
-    return h`${head('分析')}${tabs}${analysis[ui.an]()}`;
+    return h`${head('分析')}${tabs}${netButton()}${analysis[ui.an]()}`;
   },
   recurring() {
     const rs = S.recurring(), ms = S.reminders(), due = new Set(S.pending().map((r) => r.id)), place = (r) => { const n = S.node(r.subId || r.genreId || r.categoryId); return n ? n.path.map((x) => S.node(x).name).join(' › ') : '未分類'; };
@@ -174,15 +187,22 @@ function legendRows(gs) {
     ${more.length ? h`<button class="row" data-a="an-cat" data-id=""><i class="sw" style="--c:var(--c0)"></i><span class="mid"><span class="t">ほか${more.length}カテゴリ</span></span><span class="amt num">${yen(more.reduce((s, g) => s + g.sum, 0))}<small>${pctText(more.reduce((s, g) => s + g.sum, 0), pos)}</small></span></button>` : ''}`;
 }
 
-// カテゴリ（大・中・小）と集計タグの選択肢。履歴の絞り込みと、分析の推移で使う
-const catOptions = (cur) => h`${option('', 'すべてのカテゴリ', cur)}${S.categories().map((c) => h`<optgroup label="${c.name}">${option(c.id, `${c.name}（すべて）`, cur)}${c.genres.map((g) => h`${option(g.id, g.name, cur)}${g.subs.map((x) => option(x.id, `　${x.name}`, cur))}`)}</optgroup>`)}${S.groups().length ? h`<optgroup label="集計タグ">${S.groups().map((g) => option(g.id, `${g.parent ? '　' : ''}#${g.name}`, cur))}</optgroup>` : ''}`;
+// カテゴリを大・中・小の順に選ぶ欄と、集計タグの欄。履歴の絞り込みと、分析の推移で使う。
+// key は選んだいちばん下のカテゴリのIDを入れる ui の項目、mark は集計タグの項目
+function catFilters(key, mark) {
+  const path = S.node(ui[key])?.path || [], gs = S.groups();
+  const sel = (lv, kids) => h`<select data-i="cat${lv}" data-key="${key}" aria-label="${LEVEL[lv]}で絞り込む" ${!kids.length && 'disabled'}>${option('', LEVEL[lv], path[lv - 1] || '')}${kids.map((n) => option(n.id, `${n.icon ? `${n.icon} ` : ''}${n.name}`, path[lv - 1] || ''))}</select>`;
+  return h`<div class="cat3" role="group" aria-label="カテゴリ">${sel(1, S.categories())}${sel(2, S.node(path[0])?.kids || [])}${sel(3, S.node(path[1])?.kids || [])}</div>${gs.length ? h`<select data-i="mark" data-key="${mark}" aria-label="集計タグで絞り込む">${option('', '集計タグ: 指定なし', ui[mark])}${gs.map((g) => option(g.id, `${g.parent ? '　' : ''}#${g.name}`, ui[mark]))}</select>` : ''}`;
+}
+// 消したり統合したりしたカテゴリや集計タグの絞り込みは外す
+const checkFilters = () => { for (const k of ['cat', 'trendCat']) if (ui[k] && S.node(ui[k])?.path.at(-1) !== ui[k]) ui[k] = ''; for (const k of ['mark', 'trendMark']) if (ui[k] && !groupName(ui[k])) ui[k] = ''; };
 const belongs = (t, id) => [t.categoryId, t.genreId, t.subId, ...t.marks].includes(id);
 function filtered() {
   const q = ui.q.normalize('NFKC').trim().toLowerCase(), qn = q.replace(/[,¥]/g, '');
   // 払い戻しは月をまたいで確かめるので、絞り込むときは全期間を対象にする
   let tx = q || ui.refund || ui.hist === 'all' ? S.txs() : L.inRange(S.txs(), L.periodRange(ui.period));
   if (ui.refund) tx = tx.filter((t) => t.refund === ui.refund);
-  if (ui.cat) tx = tx.filter((t) => belongs(t, ui.cat));
+  for (const id of [ui.cat, ui.mark]) if (id) tx = tx.filter((t) => belongs(t, id));
   if (q) tx = tx.filter((t) => {
     const c = S.catMap().get(t.categoryId);
     return String(t.amount) === qn || [t.place, t.item, t.memo, c?.name, S.node(t.genreId)?.name, S.node(t.subId)?.name, ...t.marks.map((x) => `#${groupName(x)}`)].some((x) => x && x.normalize('NFKC').toLowerCase().includes(q));
@@ -192,14 +212,14 @@ function filtered() {
 // せまい画面のカレンダーでは大きい金額を「56万」のように縮める
 const calNum = (n) => (innerWidth < 820 && Math.abs(n) >= 100000 ? `${Math.round(n / 10000)}万` : n.toLocaleString());
 function histBody() {
-  const tx = filtered(), s = L.spent(tx), search = !!ui.q.trim() || !!ui.refund || ui.hist === 'all';
-  const sum = h`<p class="sub num" style="margin:0 4px 12px">${ui.refund ? `全期間の「${REFUND[ui.refund]}」 ${tx.length.toLocaleString()}件　合計 ${yen(tx.reduce((n, t) => n + t.amount, 0))}` : `${search ? `全期間 ${tx.length.toLocaleString()}件　` : ''}支出 ${yen(s)}`}</p>`;
+  const tx = filtered(), s = spent(tx), search = !!ui.q.trim() || !!ui.refund || ui.hist === 'all';
+  const sum = h`<p class="sub num" style="margin:0 4px 12px">${ui.refund ? `全期間の「${REFUND[ui.refund]}」 ${tx.length.toLocaleString()}件　合計 ${yen(tx.reduce((n, t) => n + t.amount, 0))}` : `${search ? `全期間 ${tx.length.toLocaleString()}件　` : ''}支出${ui.noRefund ? '（払い戻しありを除く）' : ''} ${yen(s)}`}</p>`;
   if (ui.hist === 'cal' && !search) {
     const r = L.periodRange(ui.period), by = new Map();
     for (const t of tx) { if (!by.has(t.date)) by.set(t.date, []); by.get(t.date).push(t); }
     const cells = Array.from({ length: L.weekday(r.start) }, () => h`<span></span>`);
     for (let d = r.start; d <= r.end; d = L.addDays(d, 1)) {
-      const ts = by.get(d) || [], x = L.spent(ts), has = ts.some((t) => !t.excluded), w = L.weekday(d);
+      const ts = by.get(d) || [], x = spent(ts), has = ts.some(counts), w = L.weekday(d);
       cells.push(h`<button data-a="day" data-d="${d}" class="${d === today() ? 'today' : ''}" aria-pressed="${String(ui.day === d)}" aria-label="${dlabel(d)} 支出${x}円"><b class="${w === 0 ? 'sun' : w === 6 ? 'sat' : ''}">${Number(d.slice(8))}</b>${has ? h`<span class="num">${calNum(x)}</span>` : ''}</button>`);
     }
     const day = ui.day && ui.day >= r.start && ui.day <= r.end ? ui.day : null, dt = day ? by.get(day) || [] : [];
@@ -207,13 +227,13 @@ function histBody() {
       ${day ? h`${dt.length ? txGroups(dt) : h`<p class="sub" style="margin:0 4px 10px">${dlabel(day)}の記録はありません。</p>`}<button class="btn" data-a="add" data-d="${day}">${icon('plus')}この日に入力</button>` : h`<p class="sub">日付を選ぶと、その日の記録が出ます。</p>`}`;
   }
   if (ui.hist === 'all' && tx.length) return allBody(tx, sum);
-  return h`${search ? '' : periodNav()}${sum}${tx.length ? txGroups(tx.slice(0, ui.limit)) : h`<p class="empty">${search ? '条件に合う記録はありません。' : ui.cat ? 'この月には、条件に合う記録はありません。' : 'この月の記録はありません。'}</p>`}${tx.length > ui.limit ? h`<button class="btn" data-a="more">さらに表示</button>` : ''}`;
+  return h`${search ? '' : periodNav()}${sum}${tx.length ? txGroups(tx.slice(0, ui.limit)) : h`<p class="empty">${search ? '条件に合う記録はありません。' : ui.cat || ui.mark ? 'この月には、条件に合う記録はありません。' : 'この月の記録はありません。'}</p>`}${tx.length > ui.limit ? h`<button class="btn" data-a="more">さらに表示</button>` : ''}`;
 }
 // 全期間の一覧。月ごとに見出しと合計を付け、1件を1行で並べる。
 // 件数が多くても重くならないように、下まで進んだら続きの月を足す
 let months = [], shownMonths = 0;
-const slimRow = (t) => { const c = S.catMap().get(t.categoryId), low = S.node(t.subId || t.genreId)?.name || c?.name || '未分類', text = [t.place, t.item, t.memo].filter(Boolean).join('・'); return h`<button class="slim" data-a="edit" data-id="${t.id}"><span class="d num">${Number(t.date.slice(8))}日</span><span class="e" style="--c:${color(c)}">${c?.icon || '❔'}</span><span class="x">${text || low}${text && h`<small>${low}</small>`}</span><span class="amt num">${yen(t.amount)}${t.refund && h`<small class="refund ${t.refund}">${REFUND[t.refund]}</small>`}${t.excluded && h`<small>集計外</small>`}</span></button>`; };
-const monthHtml = (m) => h`<section class="mon" data-ym="${m.ym}"><h2><span>${mlabel(m.ym)}</span><small class="num">${m.list.length.toLocaleString()}件　${yen(ui.refund ? m.list.reduce((n, t) => n + t.amount, 0) : L.spent(m.list))}</small></h2><div class="card">${m.list.map(slimRow)}</div></section>`;
+const slimRow = (t) => { const c = S.catMap().get(t.categoryId), low = S.node(t.subId || t.genreId)?.name || c?.name || '未分類', text = [t.place, t.item, t.memo].filter(Boolean).join('・'); return h`<button class="slim ${counts(t) ? '' : 'dim'}" data-a="edit" data-id="${t.id}"><span class="d num">${Number(t.date.slice(8))}日</span><span class="e" style="--c:${color(c)}">${c?.icon || '❔'}</span><span class="x">${text || low}${text && h`<small>${low}</small>`}</span><span class="amt num">${yen(t.amount)}${t.refund && h`<small class="refund ${t.refund}">${REFUND[t.refund]}</small>`}${t.excluded && h`<small>集計外</small>`}</span></button>`; };
+const monthHtml = (m) => h`<section class="mon" data-ym="${m.ym}"><h2><span>${mlabel(m.ym)}</span><small class="num">${m.list.length.toLocaleString()}件　${yen(ui.refund ? m.list.reduce((n, t) => n + t.amount, 0) : spent(m.list))}</small></h2><div class="card">${m.list.map(slimRow)}</div></section>`;
 // 次に表示する月。表示した件数が ui.limit を超えるまで進める
 function nextMonths() { const from = shownMonths; let n = months.slice(0, from).reduce((s, m) => s + m.list.length, 0); while (shownMonths < months.length && n < ui.limit) n += months[shownMonths++].list.length; return months.slice(from, shownMonths).map(monthHtml); }
 function allBody(tx, sum) {
@@ -239,7 +259,7 @@ function yearTrend(tx) {
   const all = S.txs(), first = all.at(-1)?.date || today(), last = [all[0]?.date || today(), today()].sort().at(-1), yearAt = (d) => L.yearOf(L.periodOf(d), firstMonth()), md = (d) => `${Number(d.slice(5, 7))}月${Number(d.slice(8))}日`;
   return Array.from({ length: yearAt(last) - yearAt(first) + 1 }, (_, i) => {
     const y = yearAt(first) + i, r = L.yearRange(y, firstMonth()), from = first > r.start ? `${md(first)}から` : '', to = today() < r.end ? `${md(today())}まで` : '';
-    return { name: yearName(y), label: String(y), payment: L.spent(L.inRange(tx, r)), part: today() < r.start ? '今日より先の分' : from || to ? `${from}${to}の分` : '' };
+    return { name: yearName(y), label: String(y), payment: spent(L.inRange(tx, r)), part: today() < r.start ? '今日より先の分' : from || to ? `${from}${to}の分` : '' };
   });
 }
 const months12 = () => Array.from({ length: 12 }, (_, i) => L.addMonths(ui.period, i - 11));
@@ -251,25 +271,25 @@ const analysis = {
     if (!gs.length) return h`<p class="empty">集計タグがまだありません。</p><p style="text-align:center"><a class="btn pri" href="#/marks">集計タグを作る</a></p>`;
     const bar = (name, sum, count, base) => h`<span class="mid"><span class="t">${name}</span><span class="bar" style="display:block;--c:var(--c1)"><i style="width:${Math.max(0, L.percent(sum, base))}%"></i></span></span><span class="amt num">${yen(sum)}<small>${count}件</small></span>`;
     if (one) {
-      const mine = tx.filter((t) => t.marks.includes(one.id)), by = L.groupSum(mine, (t) => t.subId || t.genreId || t.categoryId), base = L.positiveSum(by), all = S.txs().filter((t) => t.marks.includes(one.id));
-      const kids = gs.filter((g) => g.parent === one.id), counted = mine.filter((t) => !t.excluded), part = (list) => ({ sum: L.spent(list), count: list.length }), title = L.markLabels(gs)([one.id])[0];
+      const mine = tx.filter((t) => t.marks.includes(one.id)), by = groupSum(mine, (t) => t.subId || t.genreId || t.categoryId), base = L.positiveSum(by), all = S.txs().filter((t) => t.marks.includes(one.id));
+      const kids = gs.filter((g) => g.parent === one.id), counted = mine.filter(counts), part = (list) => ({ sum: spent(list), count: list.length }), title = L.markLabels(gs)([one.id])[0];
       const each = kids.map((k) => ({ k, ...part(counted.filter((t) => t.marks.includes(k.id))) })).sort((a, b) => b.sum - a.sum), rest = part(counted.filter((t) => !kids.some((k) => t.marks.includes(k.id))));
-      const ms = (ui.span === 'year' ? L.yearMonths(ui.year, firstMonth()) : months12()).map((ym) => ({ ym, payment: L.spent(L.inRange(all, L.periodRange(ym))) }));
-      return h`${spanNav()}<section class="card"><header><h2>#${title}</h2><button class="btn sm" data-a="an-mark" data-id="">すべてのタグへ</button></header><p class="num" style="font-size:1.5rem;font-weight:700">${yen(L.spent(mine))}</p><div class="rows" style="margin-top:8px">${by.map((g) => { const n = S.node(g.key); return h`<div class="row">${bar(n ? `${S.node(n.path[0]).icon} ${n.path.map((x) => S.node(x).name).join(' › ')}` : '未分類', g.sum, g.count, base)}</div>`; })}</div>${mine.length ? '' : h`<p class="sub">この期間の記録はありません。</p>`}</section>
-        ${kids.length ? h`<section class="card"><header><h2>個別のタグの内訳</h2></header><div class="rows">${each.map(({ k, sum, count }) => h`<button class="row" data-a="an-mark" data-id="${k.id}">${bar(`#${k.name}`, sum, count, L.spent(mine))}</button>`)}${rest.count ? h`<div class="row">${bar('個別の指定なし', rest.sum, rest.count, L.spent(mine))}</div>` : ''}</div></section>` : ''}
+      const ms = (ui.span === 'year' ? L.yearMonths(ui.year, firstMonth()) : months12()).map((ym) => ({ ym, payment: spent(L.inRange(all, L.periodRange(ym))) }));
+      return h`${spanNav()}<section class="card"><header><h2>#${title}</h2><button class="btn sm" data-a="an-mark" data-id="">すべてのタグへ</button></header><p class="num" style="font-size:1.5rem;font-weight:700">${yen(spent(mine))}</p><div class="rows" style="margin-top:8px">${by.map((g) => { const n = S.node(g.key); return h`<div class="row">${bar(n ? `${S.node(n.path[0]).icon} ${n.path.map((x) => S.node(x).name).join(' › ')}` : '未分類', g.sum, g.count, base)}</div>`; })}</div>${mine.length ? '' : h`<p class="sub">この期間の記録はありません。</p>`}</section>
+        ${kids.length ? h`<section class="card"><header><h2>個別のタグの内訳</h2></header><div class="rows">${each.map(({ k, sum, count }) => h`<button class="row" data-a="an-mark" data-id="${k.id}">${bar(`#${k.name}`, sum, count, spent(mine))}</button>`)}${rest.count ? h`<div class="row">${bar('個別の指定なし', rest.sum, rest.count, spent(mine))}</div>` : ''}</div></section>` : ''}
         <section class="card"><header><h2>#${one.name}の推移（12か月）</h2></header>${columns(ms.map((m) => ({ ...m, label: `${Number(m.ym.slice(5))}月`, tip: `${mlabel(m.ym)}\n#${one.name} ${yen(m.payment)}` })))}</section>
         ${txGroups(mine.slice(0, ui.limit))}${mine.length > ui.limit ? h`<button class="btn" data-a="more">さらに表示</button>` : ''}`;
     }
-    const sums = gs.map((g) => { const m = tx.filter((t) => !t.excluded && t.marks.includes(g.id)); return { ...g, sum: L.spent(m), count: m.length }; }), bySum = (a, b) => b.sum - a.sum, rows = sums.filter((g) => !g.parent).sort(bySum).flatMap((g) => [g, ...sums.filter((x) => x.parent === g.id).sort(bySum)]), total = L.spent(tx);
+    const sums = gs.map((g) => { const m = tx.filter((t) => counts(t) && t.marks.includes(g.id)); return { ...g, sum: spent(m), count: m.length }; }), bySum = (a, b) => b.sum - a.sum, rows = sums.filter((g) => !g.parent).sort(bySum).flatMap((g) => [g, ...sums.filter((x) => x.parent === g.id).sort(bySum)]), total = spent(tx);
     return h`${spanNav()}<section class="card"><header><h2>集計タグごとの支出</h2><a href="#/marks">タグの編集</a></header><p class="sub">1つの記録に複数のタグが付いたり、タグのない記録があったりするため、合計は支出の総額（${yen(total)}）と一致しません。棒の長さは、支出の総額に対する割合です。</p><div class="rows" style="margin-top:8px">${rows.map((g) => h`<button class="row ${g.parent ? 'kid' : ''}" data-a="an-mark" data-id="${g.id}">${bar(`#${g.name}`, g.sum, g.count, total)}</button>`)}</div></section>`;
   },
   cat() {
-    const tx = spanTx(), gs = L.groupSum(tx, (t) => t.categoryId), total = gs.reduce((s, g) => s + g.sum, 0);
+    const tx = spanTx(), gs = groupSum(tx, (t) => t.categoryId), total = gs.reduce((s, g) => s + g.sum, 0);
     const cat = ui.anCat && S.catMap().get(ui.anCat);
     if (cat) {
       // 大カテゴリ → 中カテゴリ → 小カテゴリの順に掘り下げる
       const mid = ui.anGenre && S.node(ui.anGenre)?.path[0] === cat.id ? S.node(ui.anGenre) : null, key = mid ? 'subId' : 'genreId';
-      const inCat = tx.filter((t) => (mid ? t.genreId === mid.id : t.categoryId === cat.id)), gs = L.groupSum(inCat, (t) => t[key]), st = L.spent(inCat), base = L.positiveSum(gs);
+      const inCat = tx.filter((t) => (mid ? t.genreId === mid.id : t.categoryId === cat.id)), gs = groupSum(inCat, (t) => t[key]), st = spent(inCat), base = L.positiveSum(gs);
       return h`${spanNav()}<section class="card"><header><h2>${cat.icon} ${cat.name}${mid && ` › ${mid.name}`}</h2>${mid ? h`<button class="btn sm" data-a="an-genre" data-id="">${cat.name}へ戻る</button>` : h`<button class="btn sm" data-a="an-cat" data-id="">すべてのカテゴリへ</button>`}</header><p class="num" style="font-size:1.5rem;font-weight:700">${yen(st)}</p>${mid && !mid.kids.length ? '' : h`<div class="rows" style="margin-top:8px">${gs.map((g) => {
         const n = S.node(g.key), open = !mid && n, inner = h`<span class="mid"><span class="t">${n?.name || `${mid ? '小' : '中'}カテゴリなし`}</span><span class="bar" style="display:block;--c:${color(cat)}"><i style="width:${Math.max(0, L.percent(g.sum, base))}%"></i></span></span><span class="amt num">${yen(g.sum)}<small>${g.count}件</small></span>`;
         return open ? h`<button class="row" data-a="an-genre" data-id="${n.id}">${inner}</button>` : h`<div class="row">${inner}</div>`;
@@ -278,13 +298,12 @@ const analysis = {
     return h`${spanNav()}${gs.length ? h`<div class="grid2"><div><section class="card">${catDonut(gs, '支出', total)}</section></div><div><section class="card"><div class="rows">${gs.map((g) => catBar(g, L.positiveSum(gs)))}</div></section></div></div>` : h`<p class="empty">この期間の支出はありません。</p>`}`;
   },
   trend() {
-    if (ui.trendCat && !S.node(ui.trendCat) && !groupName(ui.trendCat)) ui.trendCat = '';
-    const yearly = ui.trend === 'year', id = ui.trendCat, tx = id ? S.txs().filter((t) => belongs(t, id)) : S.txs(), n = S.node(id);
-    const name = n ? n.path.map((x) => S.node(x).name).join(' › ') : id ? `#${groupName(id)}` : '支出', fill = n ? color(S.catMap().get(n.path[0])) : 'var(--c1)';
-    const data = yearly ? yearTrend(tx) : months12().map((ym) => ({ name: mlabel(ym), label: `${Number(ym.slice(5))}月`, payment: L.spent(L.inRange(tx, L.periodRange(ym))) }));
+    const yearly = ui.trend === 'year', n = S.node(ui.trendCat), mark = ui.trendMark, tx = S.txs().filter((t) => (!n || belongs(t, n.id)) && (!mark || belongs(t, mark)));
+    const name = [n && n.path.map((x) => S.node(x).name).join(' › '), mark && `#${groupName(mark)}`].filter(Boolean).join(' ・ ') || '支出', fill = n ? color(S.catMap().get(n.path[0])) : 'var(--c1)';
+    const data = yearly ? yearTrend(tx) : months12().map((ym) => ({ name: mlabel(ym), label: `${Number(ym.slice(5))}月`, payment: spent(L.inRange(tx, L.periodRange(ym))) }));
     // 途中の年を入れると平均が低く出るので、1年分そろった年だけで平均する
     const act = yearly ? data.filter((d) => !d.part) : data.filter((d) => d.payment), avg = act.length ? Math.round(act.reduce((s, d) => s + d.payment, 0) / act.length) : 0;
-    return h`${seg('trend', ui.trend, [['month', '月ごと'], ['year', '年ごと']])}<div class="filters one"><select data-i="trendCat" aria-label="推移を見るカテゴリ">${catOptions(id)}</select></div>${yearly ? '' : periodNav()}
+    return h`${seg('trend', ui.trend, [['month', '月ごと'], ['year', '年ごと']])}<div class="filters two">${catFilters('trendCat', 'trendMark')}</div>${yearly ? '' : periodNav()}
       <section class="card"><header><h2>${name}の推移（${yearly ? '全期間' : '12か月'}）</h2></header>
       ${columns(data.map((d) => ({ ...d, tip: `${d.name}${d.part ? `（${d.part}）` : ''}\n${yen(d.payment)}` })), fill)}${data.some((d) => d.part) ? h`<p class="sub">薄い色は、1年分そろっていない年です。</p>` : ''}</section>
       <section class="card hero"><p class="sub">${yearly ? `1年の平均（1年分そろった${act.length}年）` : `1か月の平均（記録がある${act.length}か月）`}</p><p class="big num">${act.length ? yen(avg) : '—'}</p></section>
@@ -294,13 +313,13 @@ const analysis = {
     const ms = L.yearMonths(ui.year, firstMonth()), tx = L.inRange(S.txs(), L.yearRange(ui.year, firstMonth()));
     const rowOf = (name, arr, cls = '') => h`<tr class="${cls}"><th scope="row">${name}</th>${arr.map((v) => h`<td>${v ? v.toLocaleString() : '–'}</td>`)}<td class="sum">${arr.reduce((a, b) => a + b, 0).toLocaleString()}</td></tr>`;
     const per = ms.map(() => []); tx.forEach((t) => per[ms.indexOf(L.periodOf(t.date))].push(t));
-    const tot = per.map((x) => L.spent(x));
-    const maps = per.map((x) => new Map(L.groupSum(x, (t) => t.categoryId).map((g) => [g.key, g.sum])));
+    const tot = per.map((x) => spent(x));
+    const maps = per.map((x) => new Map(groupSum(x, (t) => t.categoryId).map((g) => [g.key, g.sum])));
     const byCat = [...S.categories(), { id: '', name: '未分類' }].map((c) => [c.name, maps.map((m) => m.get(c.id) || 0)]).filter(([, a]) => a.some(Boolean)).map(([n, a]) => rowOf(n, a));
     return h`${yearNav()}<section class="card"><div class="scroll"><table><thead><tr><th>円</th>${ms.map((m) => h`<th scope="col">${Number(m.slice(5))}月</th>`)}<th scope="col">合計</th></tr></thead><tbody>${rowOf('支出', tot, 'sum')}${byCat}</tbody></table></div></section>`;
   },
   by() {
-    const gs = L.groupSum(spanTx(), (t) => t.place || ''), base = L.positiveSum(gs);
+    const gs = groupSum(spanTx(), (t) => t.place || ''), base = L.positiveSum(gs);
     return h`${spanNav()}${gs.length ? h`<section class="card"><div class="rows">${gs.map((g) => h`<div class="row"><span class="mid"><span class="t">${g.key || 'お店の記入なし'}</span><span class="bar" style="display:block;--c:var(--c1)"><i style="width:${Math.max(0, L.percent(g.sum, base))}%"></i></span></span><span class="amt num">${yen(g.sum)}<small>${g.count}件</small></span></div>`)}</div></section>` : h`<p class="empty">この期間の記録はありません。</p>`}`;
   },
 };
@@ -371,7 +390,7 @@ function changeGroups() {
 const catNames = (t) => [t.categoryId, t.genreId, t.subId].filter(Boolean).map((id) => S.node(id)?.name).filter(Boolean).join(' › ') || '未分類';
 // 見比べる項目。[項目名, 表示する文字] を同じ順で返す
 const FACTS = {
-  tx: (d) => { const t = S.describe(d); return [['日付', d.date?.replace(/-/g, '/')], ['金額', yen(d.amount)], ['カテゴリ', catNames(t)], ['集計タグ', L.markLabels(S.groups())(t.marks).join('、')], ['お店', d.place], ['品目', d.item], ['メモ', d.memo], ['払い戻し', REFUND[d.refund]], ['集計', d.excluded ? '含めない' : '含める']]; },
+  tx: (d) => { const t = S.describe(d); return [['日付', d.date?.replace(/-/g, '/')], ['金額', yen(d.amount)], ['カテゴリ', catNames(t)], ['集計タグ', L.markLabels(S.groups())(t.marks).join('、')], ['お店', d.place], ['品目', d.item], ['メモ', d.memo], ['払い戻し', d.refund ? '払い戻しあり' : 'なし'], ['集計', d.excluded ? '含めない' : '含める']]; },
   recurring: (d) => { const { 0: date, ...t } = FACTS.tx(d); return [...Object.values(t), ['頻度', freqLabel(d)], ['開始日', d.start], ['終了日', d.end], ['自動記録', d.active ? '有効' : '無効']]; },
   reminder: (d) => { const { 0: date, 1: amount, ...t } = FACTS.tx(d); return [['名前', d.name], ['毎月の日', d.day === 31 ? '末日' : `${d.day}日`], ...Object.values(t).slice(0, 4), ['いつから', d.start && mlabel(d.start)], ['知らせる', d.active ? '有効' : '無効']]; },
   tag: (d) => [['名前', d.name], ['アイコン', d.icon], ['場所', S.node(d.parent)?.name || groupName(d.parent)], ['並び順', String((d.order ?? 0) + 1)], ['入力画面', d.hidden ? '出さない' : '出す'], ['集計タグ', (d.marks || []).map(groupName).filter(Boolean).join('、')]],
@@ -382,6 +401,7 @@ function changeRow({ id, kind, how, now, was }) {
   const facts = FACTS[kind] || (() => []), old = how === 'edit' && was ? facts(was) : [];
   const lines = facts(now).map(([k, v], i) => (old.length && (old[i][1] || '') !== (v || '') ? h`<span class="diff"><b>${k}</b> <del>${old[i][1] || 'なし'}</del> → <ins>${v || 'なし'}</ins></span>` : '')).filter(Boolean);
   if (kind === 'tag' && old.length && L.colorOf(id, was.color) !== L.colorOf(id, now.color)) lines.push(h`<span class="diff"><b>色</b> <i class="sw" style="--c:var(--c${L.colorOf(id, was.color)})"></i> → <i class="sw" style="--c:var(--c${L.colorOf(id, now.color)})"></i></span>`);
+  if (id === 'setting-refundOnce') return h`<div class="row"><span class="mid"><span class="t">出張の記録をまとめて「払い戻しあり」にした印</span></span></div>`;
   if (kind === 'setting') return h`<div class="row"><span class="mid"><span class="t">年の区切り: ${facts(now)[0][1]}</span></span></div>`;
   if (kind === 'tag') { const up = S.node(now.parent)?.name || groupName(now.parent); return h`<div class="row"><span class="mid"><span class="t">${now.group ? '#' : now.icon ? `${now.icon} ` : ''}${now.name}</span>${up && h`<span class="s">${now.group ? '#' : ''}${up}の中</span>`}${lines}</span></div>`; }
   const t = S.describe(now);
@@ -390,7 +410,7 @@ function changeRow({ id, kind, how, now, was }) {
 
 // ---------- シート（入力・編集） ----------
 let form = null; // { kind, ... }
-function openSheet(f) { form = f; drawSheet(); if (!sheet.open) sheet.showModal(); fitMemo(); $('.sh-body', sheet).scrollTop = 0; if (!touch) $('[autofocus]', sheet)?.focus(); }
+function openSheet(f) { form = f; autoRefund(f); drawSheet(); if (!sheet.open) sheet.showModal(); fitMemo(); $('.sh-body', sheet).scrollTop = 0; if (!touch) $('[autofocus]', sheet)?.focus(); }
 function closeSheet() { form = null; if (sheet.open) sheet.close(); }
 function drawSheet() {
   const top = $('.sh-body', sheet)?.scrollTop || 0;
@@ -475,7 +495,7 @@ const sheets = {
   tx(f) {
     return shell(f.title || (f.id ? '記録を編集' : '入力'), h`${amountBox(f)}${field('日付', h`<input type="date" data-f="date" value="${f.date}" required>`)}${common(f)}
       ${field('メモ', memoInput(f.memo))}
-      <div class="field marks"><span>払い戻し</span><div class="chips" role="group" aria-label="払い戻し">${Object.entries(REFUND).map(([v, l]) => h`<button data-a="refund" data-v="${v}" aria-pressed="${String(f.refund === v)}">${l}</button>`)}</div></div>
+      <div class="field marks"><span>払い戻し</span><div class="chips" role="group" aria-label="払い戻し">${Object.entries({ '': 'なし', ...REFUND }).map(([v, l]) => h`<button data-a="refund" data-v="${v}" aria-pressed="${String((f.refund || '') === v)}">${l}</button>`)}</div></div>
       ${field('集計', h`<span style="display:flex;align-items:center;gap:10px"><input type="checkbox" data-f="excluded" ${f.excluded && 'checked'}>集計に含めない</span>`)}`,
     f.pad ? padKeys() : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="del-tx">削除</button><button class="btn" data-a="dup-tx">複製</button>` : f.newId ? '' : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`);
   },
@@ -554,6 +574,11 @@ const sheets = {
 const uses = (id) => { const k = KEYS[S.node(id).path.length]; return [...S.txs(), ...S.recurring(), ...S.reminders()].filter((t) => t[k] === id).length; };
 const confirmSheet = (title, text, yes, fn) => openSheet({ kind: 'confirm', title, text, yes, fn });
 const blankTx = (o = {}) => ({ kind: 'tx', type: 'payment', expr: '', date: today(), categoryId: null, genreId: null, subId: null, own: [], off: [], place: '', item: '', memo: '', excluded: false, refund: '', pad: touch, ...o });
+// 出張の交通費と宿泊費は、新しく付けるときだけ、はじめから「払い戻しあり」にする。手で変えたあとは触らない
+function autoRefund(f) {
+  if (f.kind !== 'tx' || f.id || f.refundSet) return;
+  if (L.refundByDefault(f)) { if (!f.refund) { f.refund = 'wait'; f.refundAuto = true; } } else if (f.refundAuto) { f.refund = ''; f.refundAuto = false; }
+}
 const toForm = (kind, o) => ({ place: '', item: '', memo: '', ...o, kind, expr: String(o.amount ?? ''), pad: false });
 
 // 下の階層の名前を確かめる。問題があれば null
@@ -643,7 +668,16 @@ const go = (p) => { if (location.hash === `#/${p}`) render(); else location.hash
 // 送る行を変えたら、分け方も変わるのでコピー済みの印を消す
 async function tidyOut(list, out) { await S.setTidy({ ...list, out: [...out] }); ui.tidy.copied.clear(); ui.tidy.view = null; render(true); }
 const actions = {
-  refund: (d) => { form.refund = form.refund === d.v ? '' : d.v; drawSheet(); },
+  net: () => { ui.noRefund = !ui.noRefund; render(true); },
+  refund: (d) => { form.refund = d.v; form.refundSet = true; drawSheet(); },
+  'refund-all': () => {
+    const list = S.refundTargets(), by = L.groupSum(list.map((t) => ({ ...t, excluded: false })), (t) => t.genreId);
+    confirmSheet(`${list.length.toLocaleString()}件を「払い戻しあり」にしますか？`, h`<p>${list.at(-1).date.replace(/-/g, '/')}〜${list[0].date.replace(/-/g, '/')}の、払い戻しの印がない記録です。ふだんの支出の合計は変わりません。</p><div class="rows" style="margin:12px 0">${by.map((g) => h`<div class="row"><span class="mid"><span class="t">出張 › ${S.node(g.key).name}</span></span><span class="amt num">${yen(g.sum)}<small>${g.count.toLocaleString()}件</small></span></div>`)}</div><p class="sub">この操作は1度だけです。もう一方の端末には、ファイルの受け渡しで反映されます。</p>`, '変更する', async () => {
+      const undo = await S.markRefunds(list.map((t) => t.id)); refundDone = { count: list.length.toLocaleString(), undo }; render(true);
+    });
+  },
+  'refund-undo': async () => { const { undo } = refundDone; refundDone = null; await undo(); render(true); toast('元に戻しました'); },
+  'refund-ok': () => { refundDone = null; render(true); },
   when: (d) => openSheet({ kind: 'when', mode: d.v, year: Number(ui.period.slice(0, 4)) }),
   'when-year': (d) => { form.year = Number(d.v); drawSheet(); },
   'when-go': (d) => {
@@ -703,11 +737,11 @@ const actions = {
     else if (e.length < 40) e = (e + d.v).replace(/(^|[÷×−+])0+(?=\d)/g, '$1');
     form.expr = e; $('[data-amount]', sheet).value = e; $('#calc').textContent = calcText(form);
   },
-  'pick-cat': (d) => { if (form.categoryId !== d.id) form.genreId = form.subId = null; form.categoryId = d.id; form.pad = false; drawSheet(); },
-  'pick-genre': (d) => { form.genreId = form.genreId === d.id ? null : d.id; form.subId = null; drawSheet(); },
+  'pick-cat': (d) => { if (form.categoryId !== d.id) form.genreId = form.subId = null; form.categoryId = d.id; form.pad = false; autoRefund(form); drawSheet(); },
+  'pick-genre': (d) => { form.genreId = form.genreId === d.id ? null : d.id; form.subId = null; autoRefund(form); drawSheet(); },
   'pick-sub': (d) => { form.subId = form.subId === d.id ? null : d.id; drawSheet(); },
   'del-tx': async () => { const id = form.id; closeSheet(); await S.remove([id]); render(true); toast('削除しました', { label: '元に戻す', fn: async () => { await S.restoreDeleted([id]); render(true); } }); },
-  'dup-tx': () => { const { id, createdAt, recurringId, importId, ...o } = form; openSheet({ ...o, date: today() }); toast('複製しました。内容を確認して保存してください'); },
+  'dup-tx': () => { const { id, createdAt, recurringId, importId, refundSet, ...o } = form; openSheet({ ...o, refundSet: !!o.refund, date: today() }); toast('複製しました。内容を確認して保存してください'); },
   // カテゴリ
   'mk-toggle': (d) => {
     const f = form, g = S.groups().find((x) => x.id === d.id);
@@ -731,7 +765,6 @@ const actions = {
   'mk-open': (d) => { form.open.has(d.id) ? form.open.delete(d.id) : form.open.add(d.id); drawSheet(); },
   'mk-del': async () => {
     const { id } = form, name = groupName(id), undo = await S.removeGroup(id);
-    if (ui.cat === id) ui.cat = '';
     closeSheet(); render(true); toast(`集計タグ「${name}」を削除しました。記録は残っています`, { label: '元に戻す', fn: async () => { await undo(); render(true); } });
   },
   'cat-new': () => { const cs = S.categories(), n = Math.max(-1, ...cs.map((c) => c.order ?? 0)) + 1; openSheet({ kind: 'cat', type: 'payment', name: '', icon: '', color: L.freeColor(cs), order: n, genres: [] }); },
@@ -763,7 +796,6 @@ const actions = {
   'pick-clear': () => { for (const id of form.sel) form.picks.delete(id); form.sel.clear(); drawSheet(); },
   'shift-do': async () => {
     const f = form, name = S.node(f.id).name, d = destOf(f), to = S.node(d.under || d.into), undo = await S.relocate(f.id, d, f.picks);
-    if (ui.cat && !S.node(ui.cat) && !groupName(ui.cat)) ui.cat = '';
     closeSheet(); render(true);
     toast(f.picks.size ? `「${name}」の記録を、選んだ移し先に移しました` : to && (d.under || f.count) ? `「${name}」を「${to.name}」に移しました` : `「${name}」を削除しました`, { label: '元に戻す', fn: async () => { await undo(); render(true); } });
   },
@@ -834,7 +866,7 @@ sheet.addEventListener('input', (e) => {
 sheet.addEventListener('change', (e) => {
   if (e.target.dataset.f !== 'place' || form?.kind !== 'tx' || form.id || form.categoryId) return;
   const t = S.txs().find((x) => x.place === e.target.value.trim());
-  if (t) { form.categoryId = t.categoryId; form.genreId = t.genreId; form.subId = t.subId; drawSheet(); }
+  if (t) { form.categoryId = t.categoryId; form.genreId = t.genreId; form.subId = t.subId; autoRefund(form); drawSheet(); }
 });
 main.addEventListener('input', (e) => { if (e.target.dataset.i === 'q') { ui.q = e.target.value; ui.limit = 300; $('#hist').innerHTML = histBody(); }
   if (e.target.dataset.i === 'td-q') { ui.tidy.q = e.target.value; ui.tidy.max = 100; drawTidyRows(); }
@@ -843,9 +875,10 @@ main.addEventListener('change', async (e) => {
   const el = e.target, k = el.dataset.i;
   if (k === 'refund') { ui.refund = el.value; ui.limit = 300; $('#hist').innerHTML = histBody(); return; }
   try {
-    if (k === 'trendCat') { ui.trendCat = el.value; render(true); }
+    // 上の階層を選び直すと、下の階層は選び直しになる。空に戻すと、1つ上の階層までで絞り込む
+    if (/^cat[123]$/.test(k)) { const lv = Number(k[3]); ui[el.dataset.key] = el.value || S.node(ui[el.dataset.key])?.path[lv - 2] || ''; ui.limit = 300; render(true); $(`[data-i=${k}]`)?.focus(); }
+    if (k === 'mark') { ui[el.dataset.key] = el.value; ui.limit = 300; render(true); }
     if (k === 'jump') { if (el.value) jumpTo(el.value); el.value = ''; }
-    if (k === 'cat') { ui[k] = el.value; ui.limit = 300; $('#hist').innerHTML = histBody(); }
     if (k === 'td-size') { await S.setTidy({ ...S.tidy(), size: Number(el.value) }); ui.tidy.copied.clear(); ui.tidy.view = null; render(true); }
     if (k === 'yearType') { await S.setSetting('yearType', el.value); ui.year = L.yearOf(ui.period, firstMonth()); render(true); toast(`年の区切りを「${firstMonth() === 1 ? '暦年' : '年度'}」にしました`); }
     if (k === 'pack' && el.files[0]) {
@@ -889,7 +922,7 @@ function drawNav(r) {
 }
 function render(keep) {
   const r = route(), y = scrollY;
-  drawNav(r); main.innerHTML = views[r]();
+  checkFilters(); drawNav(r); main.innerHTML = views[r]();
   scrollTo(0, keep === true ? y : 0);
 }
 addEventListener('hashchange', () => { if (!ui.period) return; if (route() !== 'analysis') ui.anCat = ui.anGenre = ui.anMark = null; closeSheet(); render(); });

@@ -40,7 +40,7 @@ function frame(W, H, L, B, T, max, min = 0) {
 }
 
 // 月ごと・年ごとの縦棒。part のある年は、1年分そろっていないので薄く描く
-export function columns(data, fill) {
+export function columns(data, fill = 'var(--c1)') {
   const W = width(), H = 240, L = 52, B = 26, T = 12;
   const max = niceMax(Math.max(...data.map((d) => d.payment), 0));
   const { y, ticks } = frame(W, H, L, B, T, max);
