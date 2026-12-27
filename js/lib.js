@@ -196,14 +196,14 @@ export function generateRecurring(rules, exists, until) {
 
 // ---------- MacとiPhoneの受け渡しファイル ----------
 const KINDS = ['tx', 'tag', 'account', 'category', 'budget', 'recurring', 'setting'];
-// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
-export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 5, from, createdAt,
+// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=あり, done=済み）。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
+export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 6, from, createdAt,
   records: records.map(({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted })) });
 export function unpackRecords(text) {
   let j;
   try { j = JSON.parse(text); } catch { j = null; }
   if (j?.app !== 'kakeibo' || !Array.isArray(j.records)) throw new Error('家計簿の受け渡しファイルではありません');
-  if (![1, 2, 3, 4, 5].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
+  if (![1, 2, 3, 4, 5, 6].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
   const ok = (r) => r && typeof r.id === 'string' && r.id && r.id.length <= 200 && KINDS.includes(r.kind) && r.data && typeof r.data === 'object' && !Array.isArray(r.data)
     && Number.isSafeInteger(r.updatedAt) && r.updatedAt >= 0;
   if (!j.records.every(ok)) throw new Error('ファイルの内容が壊れています。もう一度送ってください');
@@ -246,7 +246,7 @@ export function parseCSV(text) {
   if (cell || row.length) { row.push(cell); rows.push(row); }
   return rows.filter((r) => r.some((x) => x.trim()));
 }
-export const HEADER = ['日付', 'カテゴリ', 'カテゴリの内訳', '小カテゴリ', '品目', 'メモ', 'お店', '通貨', '支出', '集計の設定', '集計タグ', 'ID'];
+export const HEADER = ['日付', 'カテゴリ', 'カテゴリの内訳', '小カテゴリ', '品目', 'メモ', 'お店', '通貨', '支出', '集計の設定', '集計タグ', '払い戻し', 'ID'];
 // 集計タグの表示名。個別のタグが付いていれば「車 › 1号車」のように親とまとめ、親だけの分は省く
 export const markLabels = (groups, sep = ' › ') => {
   const by = new Map(groups.map((g) => [g.id, g]));
@@ -259,7 +259,7 @@ export function exportCSV(tx, cats, groups = []) {
   for (const t of [...tx].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
     const c = cats.get(t.categoryId), g = c?.genres?.find((x) => x.id === t.genreId), u = g?.subs?.find((x) => x.id === t.subId);
     lines.push([t.date, c?.name || '-', g?.name || '-', u?.name || '-', t.item, t.memo, t.place, 'JPY', t.amount,
-      t.excluded ? '集計に含めない' : '常に集計に含める', label(t.marks || []).join('; '), t.id].map((v) => esc(String(v ?? ''))).join(','));
+      t.excluded ? '集計に含めない' : '常に集計に含める', label(t.marks || []).join('; '), { wait: 'あり', done: '済み' }[t.refund] || '-', t.id].map((v) => esc(String(v ?? ''))).join(','));
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
@@ -326,7 +326,7 @@ export function importCSV(text, { cats, exists, uid, groups = [] }) {
     if (exists(id)) { res.duplicated++; return; }
     out.push({ id, kind: 'tx', data: {
       type: 'payment', date, amount: Math.round(amount), ...findCat(v('カテゴリ'), v('カテゴリの内訳'), v('小カテゴリ')), own: v('集計タグ').split(';').map((x) => x.trim()).filter(Boolean).map(findTag),
-      item: v('品目'), memo: v('メモ'), place: v('お店'), excluded: v('集計の設定').includes('含めない'), importId, createdAt: Date.now() - i } });
+      item: v('品目'), memo: v('メモ'), place: v('お店'), excluded: v('集計の設定').includes('含めない'), ...({ あり: { refund: 'wait' }, 済み: { refund: 'done' } }[v('払い戻し')]), importId, createdAt: Date.now() - i } });
     res.added++;
   });
   out.unshift(...newTags);

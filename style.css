@@ -176,7 +176,7 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
   #nav a[aria-current]{background:var(--accent-soft)}
   #main{padding:26px 32px 60px}
   .grid2{grid-template-columns:1fr 1fr;align-items:start}
-  .filters{grid-template-columns:2fr 1fr}
+  .filters{grid-template-columns:2fr 1fr 1fr}
   dialog{width:520px;height:auto;max-height:92vh;margin:auto;border-radius:18px}
   .cal button{min-height:74px;font-size:.78rem}
   #toast{bottom:28px}
@@ -208,3 +208,5 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .mk-row .row{flex:1;min-width:0;border:0}.mk-row .btn{flex:none}.mk-row .pick:disabled{opacity:.55}
 .row.kid{padding-left:40px}
 .field.marks .chips.subs{margin-bottom:12px}
+.row small.refund{color:var(--accent)}
+.row small.refund.done{color:var(--ink2)}
