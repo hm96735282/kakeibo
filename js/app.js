@@ -11,7 +11,7 @@ const startDay = () => S.setting('startDay', 1);
 const curPeriod = () => L.periodOf(today(), startDay());
 const ui = {
   period: null, year: null, hist: 'list', q: '', cat: '', acc: '', day: null,
-  an: 'cat', span: 'month', anType: 'payment', anCat: null, by: 'place', limit: 300, backups: null,
+  an: 'cat', span: 'month', anType: 'payment', anCat: null, by: 'place', limit: 300,
 };
 
 // ---------- アイコン ----------
@@ -41,14 +41,13 @@ const dlabel = (d) => `${Number(d.slice(5, 7))}月${Number(d.slice(8))}日（${'
 const when = (ms) => (ms ? new Date(ms).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'まだありません');
 const head = (title, back) => h`<div class="head"><div class="left">${back && h`<a class="back" href="#/${back}" aria-label="戻る">${icon('left')}</a>`}<h1>${title}</h1></div>${syncPill()}</div>${banner()}`;
 function banner() {
-  const stop = S.isMac && S.status.state === 'offline';
-  return h`<div id="banner">${stop ? h`<p class="note warn"><b>アプリが起動していません。</b>入力はできますが、いまはこのブラウザの中だけに残ります。「はじめる.command」を開くと、Macの保存先に書き込みます。</p>` : ''}${ui.icloud ? h`<p class="note warn"><b>保存先がiCloudに同期されている可能性があります。</b>「システム設定」→ 自分の名前 →「iCloud」→「iCloud Drive」で「“デスクトップ”フォルダと“書類”フォルダ」を確認してください。</p>` : ''}</div>`;
+  const first = !S.txs().length, days = S.isMac ? S.unsavedDays() : 0;
+  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${!S.installed && S.isMac && first ? h`<p class="note"><b>記録を始める前に、Dockへ追加することをおすすめします。</b>Safariのメニューバーの「ファイル」→「Dockに追加」で追加できます。Safariで付けた記録とDockで付けた記録は別々になるので、どちらか一方で使ってください。</p>` : ''}${S.isMac && first && !S.savedAt() ? h`<p class="note">以前の記録がある場合は、<a href="#/transfer">保存したファイルを読み込む</a>と元に戻ります。</p>` : ''}${days >= 3 ? h`<p class="note warn"><b>${days}日間、ファイルに保存していない変更があります。</b>右上の「保存する」を押してください。長く開かないと、ブラウザの中の記録が消えることがあります。</p>` : ''}</div>`;
 }
 function syncPill() {
-  const n = S.dirtyCount(), s = S.status.state;
-  if (S.solo) return h`<button class="sync ${n ? 'pending' : ''}" data-a="go" data-v="transfer">${n ? `Macに未送信 ${n}件` : 'Macに送信済み'}</button>`;
-  const text = s === 'syncing' ? '同期中…' : n ? `未同期 ${n}件` : s === 'offline' ? '未起動' : s === 'error' ? '同期エラー' : '同期済み';
-  return h`<button class="sync ${n || s === 'error' ? 'pending' : ''}" data-a="sync">${text}</button>`;
+  const n = S.dirtyCount();
+  if (!S.isMac) return h`<button class="sync ${n ? 'pending' : ''}" data-a="go" data-v="transfer">${n ? `Macに未送信 ${n}件` : 'Macに送信済み'}</button>`;
+  return n ? h`<button class="sync save" data-a="save-file">保存する（未保存 ${n}件）</button>` : h`<button class="sync" data-a="go" data-v="transfer">${S.savedAt() ? '保存済み' : '未保存なし'}</button>`;
 }
 function periodNav() {
   const r = L.periodRange(ui.period, startDay());
@@ -136,7 +135,7 @@ const views = {
     return h`${head('設定')}<section class="card"><div class="rows">
       ${item('accounts', 'wallet', '口座', '残高の確認・追加・残高合わせ')}${item('budget', 'budget', '予算', 'カテゴリごとの月の予算')}${item('recurring', 'repeat', '繰り返し', '家賃や定額サービスの自動記録')}${item('categories', 'tag', 'カテゴリ', '名前・アイコン・内訳の編集')}</div></section>
       <section class="card"><div class="rows"><label class="row"><span class="ico svg">${icon('cal')}</span><span class="mid"><span class="t">月の開始日</span><span class="s">給料日に合わせて集計できます</span></span><select class="inp" style="width:92px" data-i="startDay">${Array.from({ length: 28 }, (_, i) => h`<option value="${i + 1}" ${startDay() === i + 1 && 'selected'}>${i + 1}日</option>`)}</select></label></div></section>
-      <section class="card"><div class="rows">${item('csv', 'file', 'CSVの読み込み・書き出し', 'Zaimからの移行にも使えます')}${item('transfer', 'swap', S.isMac ? 'iPhoneと受け渡し' : 'Macと受け渡し', 'AirDropで記録をそろえます')}${S.isMac ? h`${item('backup', 'save', 'バックアップ', '自動バックアップと復元')}` : ''}</div></section>`;
+      <section class="card"><div class="rows">${item('csv', 'file', 'CSVの読み込み・書き出し', 'Zaimからの移行にも使えます')}${item('transfer', 'swap', S.isMac ? '保存と受け渡し' : 'Macと受け渡し', S.isMac ? 'ファイルへの保存・読み込みと、iPhoneとの受け渡し' : 'AirDropで記録をそろえます')}</div></section>`;
   },
   csv() {
     const batches = new Map();
@@ -146,17 +145,18 @@ const views = {
       <section class="card"><h2>書き出す</h2><p class="sub" style="margin:6px 0 12px">すべての記録（${S.txs().length}件）をCSVにします。ExcelやNumbersで開けます。</p><button class="btn" data-a="export">CSVを書き出す</button></section>`;
   },
   transfer() {
-    const other = S.isMac ? 'iPhone' : 'Mac', n = S.dirtyCount();
-    return h`${head(`${other}と受け渡し`, 'settings')}
-      <section class="card"><h2>${other}へ送る</h2><p class="sub" style="margin:6px 0 12px">${S.isMac ? 'Macの記録をファイルにします。共有の画面で「AirDrop」を選び、iPhoneに送ってください。' : `${n ? `まだ送っていない記録が${n}件あります。` : ''}共有の画面で「AirDrop」を選び、Macに送ってください。`}${S.handed() ? h`<br>最後に送った日時: ${when(S.handed())}` : ''}</p><div class="btns"><button class="btn pri" data-a="send">${other}へ送る</button>${S.isMac ? h`<button class="btn" data-a="send" data-save="1">ファイルに保存</button>` : ''}</div></section>
-      <section class="card"><h2>${other}から読み込む</h2><p class="sub" style="margin:6px 0 12px">${other}から届いたファイル（家計簿-${other}-….json）を選んでください。${S.isMac ? 'AirDropで届いたファイルは「ダウンロード」フォルダに入ります。' : 'AirDropで届いたファイルは「ファイル」アプリに保存してから選びます。'}</p><label class="btn">ファイルを選ぶ<input type="file" accept=".json,application/json" data-i="pack" hidden></label></section>
-      <p class="sub">同じ記録を両方で直したときは、あとから直したほうが残ります。同じファイルを何度読み込んでも、二重にはなりません。</p>`;
-  },
-  backup() {
-    if (!S.isMac) return views.settings();
-    if (!ui.backups) { S.api('backups').then((r) => { ui.backups = r; render(); }).catch((e) => toast(e.message)); return h`${head('バックアップ', 'settings')}<p class="empty">読み込んでいます…</p>`; }
-    return h`${head('バックアップ', 'settings')}<section class="card"><p class="sub" style="margin-bottom:12px">1日1回、自動で保存しています（直近60日分）。保存先: <code>${ui.backups.folder}/backups</code></p><button class="btn" data-a="backup-now">今すぐ保存</button></section>
-      <section class="card"><div class="rows">${ui.backups.backups.map((b) => h`<div class="row"><span class="mid"><span class="t">${when(b.time)}</span><span class="s">${b.name}</span></span><button class="btn sm" data-a="restore" data-id="${b.name}">この時点に戻す</button></div>`)}</div></section>`;
+    const n = S.dirtyCount(), sub = (t) => h`<p class="sub" style="margin:6px 0 12px">${t}</p>`;
+    const pick = (i) => h`<label class="btn">ファイルを選ぶ<input type="file" accept=".json,application/json" data-i="${i}" hidden></label>`;
+    const last = (t, l) => (t ? h`<br>${l}: ${when(t)}` : '');
+    const note = h`<p class="sub">同じ記録を両方で直したときは、あとから直したほうが残ります。同じファイルを何度読み込んでも、二重にはなりません。</p>`;
+    if (!S.isMac) return h`${head('Macと受け渡し', 'settings')}
+      <section class="card"><h2>Macへ送る</h2>${sub(h`${n ? `まだ送っていない記録が${n}件あります。` : ''}共有の画面で「AirDrop」を選び、Macに送ってください。${last(S.handed(), '最後に送った日時')}`)}<button class="btn pri" data-a="send">Macへ送る</button></section>
+      <section class="card"><h2>Macから読み込む</h2>${sub('Macから届いたファイル（家計簿-Mac-….json）を選んでください。AirDropで届いたファイルは「ファイル」アプリに保存してから選びます。')}${pick('pack')}</section>${note}`;
+    return h`${head('保存と受け渡し', 'settings')}
+      <section class="card"><h2>ファイルに保存</h2>${sub(h`${n ? `まだ保存していない変更が${n}件あります。` : ''}すべての記録を1つのファイル（家計簿-Mac-….json）にします。「書類」の「家計簿」フォルダに置いてください。途中でキャンセルしたときは、もう一度押してください。${last(S.savedAt(), '最後に保存した日時')}`)}<button class="btn pri" data-a="save-file">保存する</button></section>
+      <section class="card"><h2>iPhoneへ送る</h2>${sub(h`共有の画面で「AirDrop」を選び、iPhoneに送ってください。保存したファイルをFinderからAirDropで送っても同じです。${last(S.handed(), '最後に送った日時')}`)}<button class="btn" data-a="send">iPhoneへ送る</button></section>
+      <section class="card"><h2>ファイルを読み込む</h2>${sub('iPhoneから届いたファイルも、このMacで保存したファイルも読み込めます。今の記録に合流します。AirDropで届いたファイルは「ダウンロード」フォルダに入ります。')}${pick('pack')}</section>
+      <section class="card"><h2>保存した時点に戻す</h2>${sub('間違えて消したり直したりしたときに、選んだファイルを作った時点の内容に戻します。そのあとに付けた記録は消えるので、先に「保存する」を押しておくと安心です。')}${pick('rollback')}</section>${note}`;
   },
 };
 const meter = (u, b) => h`<div class="meter ${u > b ? 'over' : ''}"><i style="width:${Math.min(100, Math.max(0, (u / b) * 100))}%"></i></div>`;
@@ -366,6 +366,10 @@ async function submit(next) {
 
 // ---------- 操作 ----------
 const download = (file) => { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+const packFile = () => {
+  const pack = S.makePack(), t = new Date(), two = (x) => String(x).padStart(2, '0');
+  return { pack, file: new File([pack.text], `家計簿-${S.isMac ? 'Mac' : 'iPhone'}-${today()}-${two(t.getHours())}${two(t.getMinutes())}.json`, { type: 'application/json' }) };
+};
 const go = (p) => { if (location.hash === `#/${p}`) render(); else location.hash = `#/${p}`; };
 const actions = {
   add: (d) => openSheet(blankTx({ ...(d.d && { date: d.d }), ...(ui.acc && { fromAccountId: ui.acc }) })),
@@ -378,17 +382,19 @@ const actions = {
   day: (d) => { ui.day = ui.day === d.d ? null : d.d; render(true); },
   more: () => { ui.limit += 300; render(true); },
   'an-cat': (d) => { ui.anCat = d.id || null; ui.an = 'cat'; const c = S.catMap().get(d.id); if (c) ui.anType = c.type; if (route() !== 'analysis') ui.span = 'month'; go('analysis'); },
-  sync: async () => { const ok = await S.sync(); toast(ok ? '同期しました' : S.status.error || 'アプリが起動していません。「はじめる.command」を開いてください'); },
   go: (d) => go(d.v),
-  send: async (d) => {
-    // iPhoneの共有はボタンを押した直後しか開けないので、ここで待ち時間を作らない
-    const pack = S.makePack(), t = new Date(), two = (x) => String(x).padStart(2, '0');
-    const name = `家計簿-${S.isMac ? 'Mac' : 'iPhone'}-${today()}-${two(t.getHours())}${two(t.getMinutes())}.json`, file = new File([pack.text], name, { type: 'application/json' });
-    if (!d.save && navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; throw new Error('共有の画面を開けませんでした'); }
-    } else download(file);
-    await S.markHanded(pack); render(true);
-    toast(S.isMac ? 'ファイルを作りました。iPhoneで読み込んでください' : '送りました。Macで読み込んでください');
+  send: async () => {
+    // 共有の画面はボタンを押した直後しか開けないので、ここで待ち時間を作らない
+    const { pack, file } = packFile();
+    if (!navigator.canShare?.({ files: [file] })) throw new Error(S.isMac ? '共有の画面を開けません。「保存する」で作ったファイルを、FinderからAirDropで送ってください' : '共有の画面を開けません。Safariで開き直してください');
+    try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; throw new Error('共有の画面を開けませんでした'); }
+    await S.markPacked(pack, !S.isMac); render(true);
+    toast(`送りました。${S.isMac ? 'iPhone' : 'Mac'}で読み込んでください`);
+  },
+  'save-file': async () => {
+    const { pack, file } = packFile();
+    download(file); await S.markPacked(pack, true); render(true);
+    toast(`${file.name} を書き出しました`);
   },
   'toast-act': () => { $('#toast').classList.remove('on'); toast.fn?.(); },
   'confirm-yes': async () => { const fn = form.fn; closeSheet(); await fn(); },
@@ -443,9 +449,6 @@ const actions = {
     download(file);
   },
   'undo-import': (d) => { const ids = S.txs().filter((t) => t.importId === d.id).map((t) => t.id); confirmSheet('読み込みを取り消しますか？', `読み込んだ${ids.length}件の記録を削除します。追加されたカテゴリと口座は残ります。`, '取り消す', async () => { await S.remove(ids); render(); toast(`${ids.length}件を取り消しました`); }); },
-  // Mac専用
-  'backup-now': async () => { await S.sync(); await S.api('backup', {}); ui.backups = await S.api('backups'); render(); toast('保存しました'); },
-  restore: (d) => confirmSheet('この時点に戻しますか？', `${d.id} の内容に戻します。いまの状態も自動で保存するので、あとから元に戻せます。iPhoneの記録は、次に受け渡したときに合流します。`, '戻す', async () => { await S.sync(); await S.api('restore', { name: d.id }); await S.sync(); ui.backups = null; render(); toast('戻しました'); }),
 };
 async function run(name, data) { try { await actions[name]?.(data); } catch (e) { console.error(e); toast(e.message || '処理できませんでした'); } }
 document.addEventListener('click', (e) => { const el = e.target.closest('[data-a]'); if (el) { e.preventDefault(); run(el.dataset.a, el.dataset); } else if (e.target.closest('[data-amount]') && touch && form && !form.pad) { form.pad = true; drawSheet(); } });
@@ -479,11 +482,18 @@ main.addEventListener('change', async (e) => {
     }
     if (k === 'pack' && el.files[0]) {
       const text = await el.files[0].text(); el.value = '';
-      const r = await S.readPack(text);
+      const r = S.readPack(text);
       if (!r.changed) { toast('新しい内容はありません。すでにそろっています'); return; }
-      confirmSheet('読み込みますか？', `${when(r.createdAt)} に作られたファイルです。記録${r.tx}件と、設定${r.changed - r.tx}件を取り込みます。${S.isMac ? '読み込む前の状態は、自動でバックアップします。' : ''}`, '読み込む', async () => {
-        if (S.isMac) { if (!await S.sync()) throw new Error('アプリが起動していません。「はじめる.command」を開いてください'); await S.api('backup', {}); }
+      confirmSheet('読み込みますか？', `${when(r.createdAt)} に${r.from === 'mac' ? 'Mac' : 'iPhone'}で作られたファイルです。記録${r.tx}件と、設定${r.changed - r.tx}件を取り込みます。`, '読み込む', async () => {
         await S.applyPack(r.rows); await S.runRecurring(); ui.period = curPeriod(); render(); toast('読み込みました');
+      });
+    }
+    if (k === 'rollback' && el.files[0]) {
+      const text = await el.files[0].text(); el.value = '';
+      const r = S.readRollback(text);
+      if (!r.changed) { toast('今の内容と同じです'); return; }
+      confirmSheet('この時点に戻しますか？', `${when(r.createdAt)} の内容に戻します。${r.changed}件が変わり、そのあとに付けた記録は消えます。`, '戻す', async () => {
+        await S.put(r.list); ui.period = curPeriod(); render(); toast('戻しました');
       });
     }
     if (k === 'csv' && el.files[0]) {
@@ -495,7 +505,7 @@ main.addEventListener('change', async (e) => {
       confirmSheet(`${r.added}件を読み込みますか？`, `${r.duplicated ? `読み込み済みの${r.duplicated}件は飛ばします。` : ''}${skip}あとから取り消すこともできます。`, '読み込む', async () => { await S.put(r.records); render(); toast(`${r.added}件を読み込みました`); });
       el.value = '';
     }
-  } catch (err) { toast(err.message); el.value = ['csv', 'pack'].includes(k) ? '' : el.value; }
+  } catch (err) { toast(err.message); el.value = ['csv', 'pack', 'rollback'].includes(k) ? '' : el.value; }
 });
 
 // グラフの吹き出し
@@ -513,42 +523,34 @@ addEventListener('scroll', () => tip.classList.remove('on'), { passive: true });
 
 // ---------- 描画 ----------
 const route = () => { const r = location.hash.slice(2).split('/')[0]; return Object.hasOwn(views, r) ? r : 'home'; };
-const SUB = ['transfer', 'accounts', 'budget', 'recurring', 'categories', 'csv', 'backup'];
+const SUB = ['transfer', 'accounts', 'budget', 'recurring', 'categories', 'csv'];
 function drawNav(r) {
   const a = (id, ic, l, cls = '') => h`<a href="#/${id}" class="${cls}" ${r === id || (id === 'settings' && SUB.includes(r) && !(innerWidth >= 820 && ['accounts', 'budget', 'recurring'].includes(r))) ? raw('aria-current="page"') : ''}>${icon(ic)}${l}</a>`;
   nav.innerHTML = h`<span class="brand">家計簿</span>${a('home', 'home', 'ホーム')}${a('history', 'list', '履歴')}<button class="add" data-a="add">${icon('plus')}入力</button>${a('analysis', 'chart', '分析')}${a('accounts', 'wallet', '口座', 'wide')}${a('budget', 'budget', '予算', 'wide')}${a('recurring', 'repeat', '繰り返し', 'wide')}${a('settings', 'gear', '設定')}`;
 }
 function render(keep) {
-  if (!S.hasData()) { nav.style.display = 'none'; main.innerHTML = h`<div class="empty"><p>${S.status.state === 'syncing' || S.status.state === 'idle' ? 'データを読み込んでいます…' : 'サーバーに接続できません。Macでアプリが起動しているか確認してください。'}</p><p style="margin-top:14px"><button class="btn" data-a="sync">もう一度試す</button></p></div>`; return; }
-  nav.style.display = '';
   const r = route(), y = scrollY;
   drawNav(r); main.innerHTML = views[r]();
   scrollTo(0, keep === true ? y : 0);
 }
-addEventListener('hashchange', () => { ui.backups = null; if (route() !== 'analysis') ui.anCat = null; closeSheet(); render(); });
+addEventListener('hashchange', () => { if (route() !== 'analysis') ui.anCat = null; closeSheet(); render(); });
 const typing = () => main.contains(document.activeElement) && document.activeElement.matches('input,select');
 S.subscribe((what) => {
   if (what === 'data') { if (!typing()) render(true); }
   else document.querySelectorAll('.sync').forEach((el) => { el.outerHTML = syncPill(); });
-  if (what === 'status' && $('#banner') && S.status.state !== 'syncing') $('#banner').outerHTML = banner();
-  if (what === 'status' && !S.hasData()) render(true);
+  if (what === 'status' && $('#banner')) $('#banner').outerHTML = banner();
 });
-async function refresh() { if (await S.sync()) await S.runRecurring(); }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
-addEventListener('online', refresh);
-addEventListener('pagehide', () => { if (S.dirtyCount()) S.sync(); });
-setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
+const refresh = () => { if (document.visibilityState === 'visible') S.runRecurring(); };
+document.addEventListener('visibilitychange', refresh);
+setInterval(refresh, 60000);
 
 (async () => {
   try {
-    S.keepAlive();
     await S.init();
     ui.period = curPeriod(); ui.year = Number(ui.period.slice(0, 4));
     render();
     await S.runRecurring();
-    refresh();
-    if (S.isMac) S.api('storage').then((r) => { ui.icloud = r.icloud; if ($('#banner')) $('#banner').outerHTML = banner(); }).catch(() => {});
-  } catch (e) { console.error(e); main.innerHTML = h`<p class="empty">端末にデータを保存できないため、開けませんでした。プライベートブラウズを解除してお試しください。</p>`; }
+  } catch (e) { console.error(e); main.innerHTML = h`<p class="empty">開けませんでした。インターネットにつながっているか、プライベートブラウズになっていないかを確認して、読み込み直してください。</p>`; }
   if ('serviceWorker' in navigator) {
     const had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('新しい版に更新されました', { label: '読み込み直す', fn: () => location.reload() }); });

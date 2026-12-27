@@ -40,6 +40,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .back{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;margin-left:-10px;color:var(--accent);text-decoration:none}
 .sync{font-size:.8rem;color:var(--ink2);padding:6px 12px;border-radius:99px;background:var(--sunken);white-space:nowrap}
 .sync.pending{color:var(--warn);font-weight:600}
+.sync.save{background:var(--accent);color:var(--on-accent);font-weight:600}
 .period{display:flex;align-items:center;justify-content:center;gap:4px;margin-bottom:14px}
 .period button{width:44px;height:44px;display:grid;place-items:center;color:var(--accent);border-radius:50%}
 .period .lab{min-width:150px;text-align:center;font-weight:700;font-size:1.1rem;line-height:1.25}

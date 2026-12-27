@@ -136,6 +136,14 @@ export function unpackRecords(text) {
 // 同じ記録は更新時刻が新しい方を残す。何度読み込んでも、どの順でも結果は同じ
 export const newerRecords = (incoming, current) => incoming.filter((r) => { const c = current.get(r.id); return !c || r.updatedAt > c.updatedAt; });
 
+// 今の内容(current)を、ファイルの内容(then)に戻すのに必要な変更
+export function rollbackChanges(then, current) {
+  const ids = new Set(then.map((r) => r.id)), item = (r, deleted) => ({ id: r.id, kind: r.kind, data: r.data, deleted });
+  const same = (a, b) => !!a.deleted === !!b.deleted && (a.deleted || JSON.stringify(Object.entries(a.data).sort()) === JSON.stringify(Object.entries(b.data).sort()));
+  return [...then.filter((r) => !current.has(r.id) || !same(current.get(r.id), r)).map((r) => item(r, !!r.deleted)),
+    ...[...current.values()].filter((r) => !ids.has(r.id) && !r.deleted).map((r) => item(r, true))];
+}
+
 // ---------- CSV ----------
 export function parseCSV(text) {
   const rows = [];
