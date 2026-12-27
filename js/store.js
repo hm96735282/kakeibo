@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { exportDue, findPath, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { changeKind, colorOf, exportDue, findPath, freeColor, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
@@ -99,7 +99,7 @@ const view = () => memo('view', () => tagView(new Map(all('tag').map(({ id, ...t
 const sorted = (t) => ({ ...t, ...view().classify(t.tags), ...view().marksOf(t.tags, t.off) });
 export const txs = () => memo('tx', () => all('tx').map(sorted).sort((a, b) =>
   (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.createdAt || 0) - (a.createdAt || 0))));
-export const categories = () => memo('cat', () => view().cats);
+export const categories = () => memo('cat', () => view().cats.map((c) => ({ ...c, color: colorOf(c.id, c.color) })));
 export const recurring = () => memo('rec', () => all('recurring').map(sorted));
 // カテゴリのID → { name, path: [大, 中, 小のID], kids }
 export const node = (id) => view().nodes.get(id);
@@ -112,16 +112,21 @@ export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r 
 
 // ---------- 書き込み ----------
 const same = (a, b) => !!b && !!a.deleted === !!b.deleted && Object.keys({ ...a.data, ...b.data }).every((k) => JSON.stringify(a.data[k]) === JSON.stringify(b.data[k]));
+// 画面では読み替えた色を使うので、色を選び直していなければ元の番号のまま書く
+const keepColor = (r) => { const c = recs.get(r.id)?.data.color; return c !== undefined && colorOf(r.id, c) === r.data.color ? { ...r, data: { ...r.data, color: c } } : r; };
 export const put = (list) => inOrder(async () => {
   const now = Date.now();
   // カテゴリは画面の形（大カテゴリの中に中・小カテゴリ）で受け取り、変わったタグだけを書く
-  const rows = list.flatMap((r) => (r.kind === 'category' ? upgrade([r]).filter((x) => !same(x, recs.get(x.id))) : upgrade([r]))).map((r) => ({
+  const rows = list.flatMap((r) => (r.kind === 'category' ? upgrade([r]).map(keepColor).filter((x) => !same(x, recs.get(x.id))) : upgrade([r]))).map((r) => ({
     id: r.id, kind: r.kind, data: r.data, deleted: !!r.deleted, dirty: 1,
     updatedAt: r.updatedAt ?? Math.max(now, (recs.get(r.id)?.updatedAt || 0) + 1),
   }));
   if (rows.length) await store(rows);
 });
-async function store(rows) {
+// 未保存の記録には、最後に保存したときの内容（base。新しく作った記録は null）を添える。保存する前に、何が変わるかを見せるため
+const withBase = (r) => { const o = recs.get(r.id), base = !o ? null : o.dirty ? o.base : { data: o.data, deleted: !!o.deleted }; return !r.dirty || base === undefined ? r : { ...r, base }; };
+async function store(list) {
+  const rows = list.map(withBase);
   const since = rows.some((r) => r.dirty) && !(dirtyCount() && meta.dirtySince) ? Date.now() : meta.dirtySince;
   await write((s, m) => { rows.forEach((r) => s.put(r)); m.put(since, 'dirtySince'); });
   meta.dirtySince = since;
@@ -201,8 +206,8 @@ export function applyTidy(changes) {
     for (const name of missing) {
       const id = `g-${uid()}`, level = got.length, up = level === 0 ? null : level === 1 ? cats.find((c) => c.id === got[0]) : cats.find((c) => c.id === got[0]).genres.find((g) => g.id === got[1]);
       const kids = level === 0 ? cats : level === 1 ? up.genres : up.subs, order = next(kids);
-      made.set(id, { id, kind: 'tag', data: level ? { name, parent: up.id, order } : { type: 'payment', name, icon: '🏷️', color: (cats.length % 8) + 1, hidden: false, order, parent: null } });
-      kids.push(level === 0 ? { id, name, genres: [] } : level === 1 ? { id, name, subs: [] } : { id, name });
+      made.set(id, { id, kind: 'tag', data: level ? { name, parent: up.id, order } : { type: 'payment', name, icon: '🏷️', color: freeColor(cats), hidden: false, order, parent: null } });
+      kids.push(level === 0 ? { id, name, color: made.get(id).data.color, genres: [] } : level === 1 ? { id, name, subs: [] } : { id, name });
       got.push(id);
     }
     ids.forEach((id) => picks.set(id, got));
@@ -220,11 +225,15 @@ export async function runRecurring() {
 
 // ---------- ファイルでの保存と受け渡し ----------
 export const savedAt = () => meta.savedAt;
+// まだ保存していない変更の一覧。how は changeKind の種類、was は変わる前の内容（控えがなければ undefined）
+export const changes = () => [...recs.values()].filter((r) => r.dirty).map((r) => ({ id: r.id, kind: r.kind, how: changeKind(r, meta.savedAt), now: r.data, was: r.base?.data }));
+// 消した記録や変わる前の記録も、今のカテゴリの名前で表示できるようにする
+export const describe = sorted;
 // すべての記録を入れるので、途中で保存や受け渡しを忘れた回があっても次の1回で追いつく
 export const makePack = () => ({ text: packRecords([...recs.values()], isMac ? 'mac' : 'iphone'), time: Date.now(), sent: [...recs.values()].filter((r) => r.dirty).map((r) => [r.id, r.updatedAt]) });
 export const markPacked = (pack) => inOrder(async () => {
   // ファイルを作ったあとに変わった記録は、未保存のまま残す
-  const rows = pack.sent.filter(([id, at]) => recs.get(id)?.updatedAt === at).map(([id]) => ({ ...recs.get(id), dirty: 0 }));
+  const rows = pack.sent.filter(([id, at]) => recs.get(id)?.updatedAt === at).map(([id]) => { const { base, ...r } = recs.get(id); return { ...r, dirty: 0 }; });
   await write((s, m) => { rows.forEach((r) => s.put(r)); m.put(pack.time, 'savedAt'); m.put(pack.time, 'dirtySince'); });
   meta.savedAt = meta.dirtySince = pack.time;
   rows.forEach((r) => recs.set(r.id, r));

@@ -3,7 +3,9 @@
   --bg:#f3f5f4; --surface:#fff; --sunken:#eaeeec; --line:#dfe5e2;
   --ink:#17201d; --ink2:#5b6863; --accent:#17695a; --on-accent:#fff; --accent-soft:#dcece7;
   --danger:#c0322f; --warn:#9a5b00; --sat:#1c64b8;
-  --c1:#257de0; --c2:#f47230; --c3:#00b894; --c4:#f2a600; --c5:#ee7fac; --c6:#008a17; --c7:#6a4ce2; --c8:#ec4647; --c0:#a9b2ae;
+  --c1:#257de0; --c2:#f47230; --c3:#00b894; --c4:#f2a600; --c5:#ee7fac; --c6:#008a17; --c7:#6a4ce2; --c8:#ec4647; --c0:#c9d1cd;
+  /* k01〜k21。Zaimにあるカテゴリは、その標準の色 */
+  --c11:#8fc511; --c12:#46abe6; --c13:#ed8bd2; --c14:#f6d108; --c15:#4a61cf; --c16:#907df3; --c17:#607d8b; --c18:#e14343; --c19:#7844d4; --c20:#c558db; --c21:#f1910a; --c22:#a56846; --c23:#59b97d; --c24:#c1bd14; --c25:#768b0c; --c26:#455a64; --c27:#ee587d; --c28:#a81f72; --c29:#2bb8bc; --c30:#1746b0; --c31:#90a4ae;
   --r:14px;
 }
 @media (prefers-color-scheme:dark){:root{
@@ -11,7 +13,7 @@
   --bg:#111413; --surface:#1b1f1e; --sunken:#272d2b; --line:#303735;
   --ink:#edf1ef; --ink2:#a0aca7; --accent:#63c6ae; --on-accent:#08241d; --accent-soft:#1f3b34;
   --danger:#ff8a84; --warn:#f0b04a; --sat:#7db8f7;
-  --c1:#338ced; --c2:#e76624; --c3:#00a888; --c4:#d28e05; --c5:#e24d8b; --c6:#0aac23; --c7:#9887ef; --c8:#eb6263; --c0:#6b7571;
+  --c1:#338ced; --c2:#e76624; --c3:#00a888; --c4:#d28e05; --c5:#e24d8b; --c6:#0aac23; --c7:#9887ef; --c8:#eb6263; --c0:#4a5350; --c26:#4f6874;
 }}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -88,9 +90,9 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .field{display:grid;grid-template-columns:5.6em 1fr;align-items:center;gap:8px;min-height:50px;border-top:1px solid var(--line)}
 .field>span:first-child{color:var(--ink2);font-size:.9rem}
 .field input:not([type=checkbox]),.field select{width:100%;min-width:0;height:44px;border:0;background:transparent;padding:0;border-radius:6px;font-size:16px;text-align:left}
-.field textarea{display:block;width:100%;min-width:0;margin:12px 0;border:0;background:transparent;padding:0;border-radius:6px;font-size:16px;line-height:1.5;resize:vertical}
+.field textarea{display:block;width:100%;min-width:0;margin:12px 0;border:0;background:transparent;padding:0;border-radius:6px;font-size:16px;line-height:1.5;resize:none;overflow:hidden}
 .field input::-webkit-date-and-time-value{text-align:left}
-.field input::placeholder,.search input::placeholder{color:var(--ink2);opacity:.75}
+.field input::placeholder,.field textarea::placeholder,.search input::placeholder{color:var(--ink2);opacity:.75}
 input[type=checkbox]{width:22px;height:22px;accent-color:var(--accent)}
 .filters{display:grid;gap:8px;margin-bottom:14px}
 .filters input,.filters select,.inp{width:100%;min-width:0;height:44px;border-radius:11px;border:1px solid var(--line);background:var(--surface);padding:0 12px;font-size:16px}
@@ -212,3 +214,7 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .row small.refund{color:var(--accent)}
 .row small.refund.done{color:var(--ink2)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
+.chg{margin-top:20px}.chg h2 small{margin-left:8px;font-weight:400;color:var(--ink2)}.chg .rows{margin-bottom:0}.chg .btn{margin-top:10px}
+.chg .row{align-items:flex-start}.chg .diff{display:block;font-size:.85rem;overflow-wrap:anywhere;margin-top:2px}.chg .diff b{font-weight:400;color:var(--ink2);margin-right:4px}
+.chg del,.chg ins{white-space:pre-line}.chg del{color:var(--ink2)}.chg ins{text-decoration:none;font-weight:600}.chg .sw{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;background:var(--c)}
+.sh-foot.col{flex-direction:column}.sh-foot.col .btn{flex:none}

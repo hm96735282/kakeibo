@@ -160,6 +160,27 @@ export function tagView(tags) {
   return { cats, nodes, classify, groups, rawMarks, marksOn, effective, marksOf };
 }
 
+// ---------- 大カテゴリの色 ----------
+// 色の番号は style.css の --c○。11〜31 は用意した大カテゴリ k01〜k21 の色で、1〜8 は以前の色
+export const COLORS = Array.from({ length: 21 }, (_, i) => i + 11);
+const FIRST = [2, 3, 1, 4, 5, 6, 7, 8, 1, 3, 7, 4, 5, 6, 8, 2, 5, 3, 4, 1, 6];
+// seed.json の色は変えず、端末ごとに中身が食い違わないようにして、表示だけを読み替える。
+// 最初に付いていた色のままなら、新しい色で表示する。記録は書き換えないので、自分で選んだ色は変わらず、未保存の変更も増えない
+export const colorOf = (id, color) => { const n = /^k\d+$/.test(id) ? Number(id.slice(1)) : 0; return n && FIRST[n - 1] === color ? n + 10 : color; };
+// 新しい大カテゴリには、まだ使っていない色を付ける
+export const freeColor = (cats) => COLORS.find((n) => !cats.some((c) => c.color === n)) ?? COLORS[cats.length % COLORS.length];
+
+// ---------- 未保存の変更 ----------
+const sameData = (a, b) => Object.keys({ ...a, ...b }).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+// add: 追加, edit: 変更, del: 削除, same: 変えたあとで元に戻したもの。
+// base は最後に保存したときの内容。この仕組みより前の変更には base がないので、作った日時から追加か変更かを決める
+export function changeKind({ kind, data, deleted, base }, savedAt) {
+  const gone = (d, del) => !!del || !!d.into;
+  if (base === undefined) return gone(data, deleted) ? 'del' : kind === 'tx' && (!savedAt || data.createdAt > savedAt) ? 'add' : 'edit';
+  const had = !!base && !gone(base.data, base.deleted), has = !gone(data, deleted);
+  return has ? (!had ? 'add' : sameData(base.data, data) ? 'same' : 'edit') : had ? 'del' : 'same';
+}
+
 // ---------- 繰り返し ----------
 export function dueDates(rule, until) {
   const out = [], end = rule.end && rule.end < until ? rule.end : until;
