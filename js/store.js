@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { changeKind, colorOf, exportDue, findPath, freeColor, generateRecurring, newerRecords, packRecords, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { changeKind, colorOf, exportDue, findPath, freeColor, generateRecurring, newerRecords, packRecords, pendingReminders, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
@@ -101,6 +101,11 @@ export const txs = () => memo('tx', () => all('tx').map(sorted).sort((a, b) =>
   (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.createdAt || 0) - (a.createdAt || 0))));
 export const categories = () => memo('cat', () => view().cats.map((c) => ({ ...c, color: colorOf(c.id, c.color) })));
 export const recurring = () => memo('rec', () => all('recurring').map(sorted));
+// 毎月の入力のリマインドと、まだ入力していない分
+export const reminders = () => memo('rem', () => all('reminder').filter((r) => !r.skip).map(sorted).sort((a, b) => a.day - b.day));
+export const pending = () => pendingReminders(reminders(), live, today());
+// その月は入力しないことにする。元に戻すための関数を返す
+export async function skipReminder(id, ym) { const key = skipId(id, ym); await put([{ id: key, kind: 'reminder', data: { skip: true, of: id, ym } }]); return () => remove([key]); }
 // カテゴリのID → { name, path: [大, 中, 小のID], kids }
 export const node = (id) => view().nodes.get(id);
 // 集計タグの一覧と、カテゴリの並び [大, 中, 小のID] から付く集計タグ

@@ -46,6 +46,9 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .period{display:flex;align-items:center;justify-content:center;gap:4px;margin-bottom:14px}
 .period button{width:44px;height:44px;display:grid;place-items:center;color:var(--accent);border-radius:50%}
 .period .lab{min-width:150px;text-align:center;font-weight:700;font-size:1.1rem;line-height:1.25}
+.period .lab i{font-style:normal;font-size:.75rem;color:var(--accent);margin-left:6px}
+.period button.lab{display:block;width:auto;height:auto;min-height:44px;border-radius:12px;color:var(--ink);padding:0 10px}
+.period select{height:44px;border:1px solid var(--line);border-radius:11px;background:var(--surface);padding:0 12px;font-size:16px;font-weight:700}
 .period .lab small{display:block;font-weight:400;font-size:.75rem;color:var(--ink2)}
 .card{background:var(--surface);border-radius:var(--r);padding:16px;margin-bottom:14px}
 .card>header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px}
@@ -230,3 +233,8 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .slim .amt{flex:none;font-weight:600;text-align:right}.slim .amt small{display:block;font-weight:400;font-size:.72rem;color:var(--ink2)}.slim .amt small.wait{color:var(--accent)}
 @media(hover:hover){.slim:hover{background:var(--bg)}}
 @media(min-width:820px){.slim{min-height:36px}}
+.when{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.when button{min-height:52px;border-radius:12px;background:var(--sunken);font-weight:600}
+.when .none{background:none;color:var(--ink2);font-weight:400}.when .now{box-shadow:inset 0 0 0 2px var(--accent)}.when [aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+.due{border:2px solid var(--accent)}.due .row{gap:8px}.due .row .t{white-space:normal}.due .row .s{white-space:normal}.due .near{color:var(--warn)}.due .btn{flex:none}
+#nav .has{position:relative}#nav .has::after{content:"";position:absolute;top:6px;left:calc(50% + 9px);width:9px;height:9px;border-radius:50%;background:var(--danger)}
+@media(min-width:820px){#nav .has::after{left:auto;right:12px;top:calc(50% - 4px)}}

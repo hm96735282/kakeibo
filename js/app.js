@@ -51,8 +51,8 @@ function syncPill() {
   const n = S.dirtyCount();
   return n ? h`<button class="sync ${S.isMac ? 'save' : 'pending'}" data-a="changes">未保存の変更あり</button>` : h`<button class="sync" data-a="go" data-v="transfer">${S.savedAt() ? '保存済み' : '未保存なし'}</button>`;
 }
-const periodNav = () => h`<div class="period"><button data-a="period" data-n="-1" aria-label="前の月">${icon('left')}</button><div class="lab">${mlabel(ui.period)}</div><button data-a="period" data-n="1" aria-label="次の月">${icon('right')}</button></div>`;
-const yearNav = () => h`<div class="period"><button data-a="year" data-n="-1" aria-label="前の年">${icon('left')}</button><div class="lab">${yearName(ui.year)}${firstMonth() === 1 ? '' : h`<small>${ui.year}年4月〜${ui.year + 1}年3月</small>`}</div><button data-a="year" data-n="1" aria-label="次の年">${icon('right')}</button></div>`;
+const periodNav = () => h`<div class="period"><button data-a="period" data-n="-1" aria-label="前の月">${icon('left')}</button><button class="lab" data-a="when" data-v="month" aria-label="${mlabel(ui.period)}。月を選ぶ">${mlabel(ui.period)}<i>▾</i></button><button data-a="period" data-n="1" aria-label="次の月">${icon('right')}</button></div>`;
+const yearNav = () => h`<div class="period"><button data-a="year" data-n="-1" aria-label="前の年">${icon('left')}</button><button class="lab" data-a="when" data-v="year" aria-label="${yearName(ui.year)}。年を選ぶ">${yearName(ui.year)}<i>▾</i>${firstMonth() === 1 ? '' : h`<small>${ui.year}年4月〜${ui.year + 1}年3月</small>`}</button><button data-a="year" data-n="1" aria-label="次の年">${icon('right')}</button></div>`;
 const seg = (key, cur, opts) => h`<div class="seg" role="group">${opts.map(([v, l]) => h`<button data-a="set" data-k="${key}" data-v="${v}" aria-pressed="${String(cur === v)}">${l}</button>`)}</div>`;
 
 const groupName = (id) => S.groups().find((g) => g.id === id)?.name || '';
@@ -72,13 +72,21 @@ function txGroups(list) {
   });
 }
 
+// まだ入力していない毎月の支出。入力するか「なし」にするまで残す
+function pendingCard() {
+  const list = S.pending(); if (!list.length) return '';
+  const tx = S.txs();
+  return h`<section class="card due"><header><h2>まだ入力していない毎月の支出</h2><a href="#/recurring">編集</a></header><div class="rows">${list.map((r) => {
+    const last = tx.find((t) => t.id.startsWith(L.entryId(r.id, ''))), near = tx.find((t) => t.date.startsWith(r.ym) && t.categoryId === r.categoryId && t.genreId === r.genreId && t.subId === r.subId && (!r.place || t.place === r.place) && (!r.item || t.item === r.item) && !/^(rem|rec)-/.test(t.id));
+    return h`<div class="row">${catIcon(S.catMap().get(r.categoryId))}<span class="mid"><span class="t">${r.name}</span><span class="s">${r.ym.slice(0, 4) === today().slice(0, 4) ? '' : `${r.ym.slice(0, 4)}年`}${Number(r.ym.slice(5))}月分（${Number(r.date.slice(8))}日）${last ? `　前回 ${yen(last.amount)}` : ''}</span>${near && h`<span class="s near">似た記録があります: ${Number(near.date.slice(5, 7))}月${Number(near.date.slice(8))}日 ${yen(near.amount)}</span>`}</span><button class="btn sm" data-a="rem-skip" data-id="${r.id}" data-ym="${r.ym}" aria-label="${r.name}の${Number(r.ym.slice(5))}月分を${near ? '入力済みにする' : 'なしにする'}">${near ? '入力済み' : 'なし'}</button><button class="btn sm pri" data-a="rem-fill" data-id="${r.id}" data-ym="${r.ym}">入力</button></div>`; })}</div></section>`;
+}
 // ---------- 画面 ----------
 const views = {
   home() {
     const other = S.isMac ? 'iPhone' : 'Mac', start = S.isOldSet() ? h`<section class="card"><h2>カテゴリが以前の構成です</h2><p class="sub" style="margin:6px 0 12px">${other}が新しい構成になっていれば、${other}の家計簿で作ったファイルを読み込むと、この${S.isMac ? 'Mac' : 'iPhone'}もカテゴリと記録がそろいます。</p><button class="btn pri" data-a="go" data-v="transfer">ファイルを読み込む画面へ</button></section>` : '';
     const range = L.periodRange(ui.period), tx = L.inRange(S.txs(), range), s = L.spent(tx);
     const cats = L.groupSum(tx, (t) => t.categoryId);
-    return h`${head('ホーム')}${start}${periodNav()}<div class="grid2"><div>
+    return h`${head('ホーム')}${start}${pendingCard()}${periodNav()}<div class="grid2"><div>
       <section class="card hero"><p class="sub">支出</p><p class="big num">${yen(s)}</p></section>
       <section class="card"><header><h2>${Number(ui.period.slice(5))}月の支出</h2><a href="#/analysis">分析</a></header>${cats.length ? h`${catDonut(cats, '支出', s)}<div class="legend-rows">${legendRows(cats)}</div>` : h`<p class="sub">この月の支出はまだありません。</p>`}</section>
       </div><div>
@@ -98,10 +106,10 @@ const views = {
     return h`${head('分析')}${tabs}${analysis[ui.an]()}`;
   },
   recurring() {
-    const rs = S.recurring();
-    return h`${head('繰り返し', 'settings')}<p class="note">家賃や定額サービスなどを登録すると、その日が来たときに自動で記録されます。</p>
-      ${rs.length ? h`<section class="card"><div class="rows">${rs.map((r) => { const c = S.catMap().get(r.categoryId); return h`<button class="row ${r.active ? '' : 'dim'}" data-a="rec-edit" data-id="${r.id}">${catIcon(c)}<span class="mid"><span class="t">${r.item || r.place || c?.name || '未分類'}</span><span class="s">${freqLabel(r)}${r.active ? '' : '（停止中）'}</span></span><span class="amt num">${yen(r.amount)}</span></button>`; })}</div></section>` : ''}
-      <button class="btn" data-a="rec-new">${icon('plus')}繰り返しを追加</button>`;
+    const rs = S.recurring(), ms = S.reminders(), due = new Set(S.pending().map((r) => r.id)), place = (r) => { const n = S.node(r.subId || r.genreId || r.categoryId); return n ? n.path.map((x) => S.node(x).name).join(' › ') : '未分類'; };
+    return h`${head('繰り返し', 'settings')}
+      <section class="card"><header><h2>自動で記録する</h2><button class="btn sm" data-a="rec-new">追加</button></header><p class="sub">家賃や定額サービスなど、金額が決まっているもの。その日が来ると、自動で記録します。</p>${rs.length ? h`<div class="rows">${rs.map((r) => { const c = S.catMap().get(r.categoryId); return h`<button class="row ${r.active ? '' : 'dim'}" data-a="rec-edit" data-id="${r.id}">${catIcon(c)}<span class="mid"><span class="t">${r.item || r.place || c?.name || '未分類'}</span><span class="s">${freqLabel(r)}${r.active ? '' : '（停止中）'}</span></span><span class="amt num">${yen(r.amount)}</span></button>`; })}</div>` : ''}</section>
+      <section class="card"><header><h2>入力を知らせる</h2><button class="btn sm" data-a="rem-new">追加</button></header><p class="sub">電気料金や携帯電話料金など、金額が毎月変わるもの。その日が来ると、入力するまでホームに表示します。自動では記録しません。家計簿を閉じている間の通知はできません。</p>${ms.length ? h`<div class="rows">${ms.map((r) => h`<button class="row ${r.active ? '' : 'dim'}" data-a="rem-edit" data-id="${r.id}">${catIcon(S.catMap().get(r.categoryId))}<span class="mid"><span class="t">${r.name}</span><span class="s">${place(r)}</span></span><span class="amt"><small>毎月${Number(r.day) === 31 ? '末日' : `${r.day}日`}</small>${!r.active ? h`<small>停止中</small>` : due.has(r.id) ? h`<small class="refund">未入力あり</small>` : ''}</span></button>`)}</div>` : ''}</section>`;
   },
   categories() {
     return h`${head('カテゴリ', 'settings')}<p class="note">大カテゴリを押すと、名前・アイコン・色・並び順と、中カテゴリ・小カテゴリを編集できます。名前や色を変えると、これまでの記録の表示にも反映されます。</p><section class="card"><header><h2>大カテゴリ</h2><button class="btn sm" data-a="cat-new">追加</button></header><div class="rows">${S.categories().map((c) => h`<button class="row ${c.hidden ? 'dim' : ''}" data-a="cat-edit" data-id="${c.id}">${catIcon(c)}<span class="mid"><span class="t">${c.name}${c.hidden ? '（非表示）' : ''}</span><span class="s">${(c.genres || []).map((g) => g.name).join('・') || '中カテゴリなし'}</span></span></button>`)}</div></section>`;
@@ -109,7 +117,7 @@ const views = {
   settings() {
     const item = (href, ic, t, s) => h`<a class="row" href="#/${href}"><span class="ico svg">${icon(ic)}</span><span class="mid"><span class="t">${t}</span><span class="s">${s}</span></span></a>`;
     return h`${head('設定')}<section class="card"><div class="rows">
-      ${item('recurring', 'repeat', '繰り返し', '家賃や定額サービスの自動記録')}${item('categories', 'tag', 'カテゴリ', '大・中・小カテゴリの編集')}${item('marks', 'tag', '集計タグ', 'カテゴリとは別に、横断して集計する')}</div></section>
+      ${item('recurring', 'repeat', '繰り返し', '家賃などの自動記録と、毎月の入力のリマインド')}${item('categories', 'tag', 'カテゴリ', '大・中・小カテゴリの編集')}${item('marks', 'tag', '集計タグ', 'カテゴリとは別に、横断して集計する')}</div></section>
       <section class="card"><div class="rows"><label class="row"><span class="ico svg">${icon('cal')}</span><span class="mid"><span class="t">年の区切り</span><span class="s">分析の年の範囲</span></span><select class="inp" style="width:auto" data-i="yearType">${[['calendar', '暦年（1月〜12月）'], ['fiscal', '年度（4月〜翌3月）']].map(([v, l]) => h`<option value="${v}" ${(firstMonth() === 4) === (v === 'fiscal') && 'selected'}>${l}</option>`)}</select></label></div></section>
       <section class="card"><div class="rows">${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
       <section class="card"><div class="rows">${item('transfer', 'swap', '保存と受け渡し', `ファイルへの保存・読み込みと、${S.isMac ? 'iPhone' : 'Mac'}との受け渡し`)}</div></section>`;
@@ -354,7 +362,7 @@ const HOW = { add: '追加', edit: '変更', del: '削除' };
 function changeGroups() {
   // 設定は最初に選んだときも「変更」と呼ぶ
   const all = S.changes().map((x) => (x.kind === 'setting' && x.how === 'add' ? { ...x, how: 'edit' } : x)), kindOf = (x) => (x.kind === 'tag' ? (x.now.group ? 'mark' : 'cat') : x.kind);
-  const groups = [['tx', '記録'], ['recurring', '繰り返し'], ['cat', 'カテゴリ'], ['mark', '集計タグ'], ['setting', '設定']].flatMap(([k, name]) => Object.entries(HOW).map(([how, label]) => ({
+  const groups = [['tx', '記録'], ['recurring', '繰り返し'], ['reminder', 'リマインド'], ['cat', 'カテゴリ'], ['mark', '集計タグ'], ['setting', '設定']].flatMap(([k, name]) => Object.entries(HOW).map(([how, label]) => ({
     name: `${name}の${label}`, max: 30, list: all.filter((x) => x.how === how && kindOf(x) === k) })))
     .filter((g) => g.list.length);
   groups.filter((g) => g.list[0].kind === 'tx').forEach((g) => g.list.sort((a, b) => (a.now.date < b.now.date ? 1 : a.now.date > b.now.date ? -1 : 0)));
@@ -365,17 +373,19 @@ const catNames = (t) => [t.categoryId, t.genreId, t.subId].filter(Boolean).map((
 const FACTS = {
   tx: (d) => { const t = S.describe(d); return [['日付', d.date?.replace(/-/g, '/')], ['金額', yen(d.amount)], ['カテゴリ', catNames(t)], ['集計タグ', L.markLabels(S.groups())(t.marks).join('、')], ['お店', d.place], ['品目', d.item], ['メモ', d.memo], ['払い戻し', REFUND[d.refund]], ['集計', d.excluded ? '含めない' : '含める']]; },
   recurring: (d) => { const { 0: date, ...t } = FACTS.tx(d); return [...Object.values(t), ['頻度', freqLabel(d)], ['開始日', d.start], ['終了日', d.end], ['自動記録', d.active ? '有効' : '無効']]; },
+  reminder: (d) => { const { 0: date, 1: amount, ...t } = FACTS.tx(d); return [['名前', d.name], ['毎月の日', d.day === 31 ? '末日' : `${d.day}日`], ...Object.values(t).slice(0, 4), ['いつから', d.start && mlabel(d.start)], ['知らせる', d.active ? '有効' : '無効']]; },
   tag: (d) => [['名前', d.name], ['アイコン', d.icon], ['場所', S.node(d.parent)?.name || groupName(d.parent)], ['並び順', String((d.order ?? 0) + 1)], ['入力画面', d.hidden ? '出さない' : '出す'], ['集計タグ', (d.marks || []).map(groupName).filter(Boolean).join('、')]],
   setting: (d) => [['年の区切り', d.value === 'fiscal' ? '年度' : '暦年']],
 };
 function changeRow({ id, kind, how, now, was }) {
+  if (now.skip) return h`<div class="row"><span class="mid"><span class="t">${S.reminders().find((r) => r.id === now.of)?.name || '削除したリマインド'}</span><span class="s">${mlabel(now.ym)}分を「なし」か「入力済み」にする印</span></span></div>`;
   const facts = FACTS[kind] || (() => []), old = how === 'edit' && was ? facts(was) : [];
   const lines = facts(now).map(([k, v], i) => (old.length && (old[i][1] || '') !== (v || '') ? h`<span class="diff"><b>${k}</b> <del>${old[i][1] || 'なし'}</del> → <ins>${v || 'なし'}</ins></span>` : '')).filter(Boolean);
   if (kind === 'tag' && old.length && L.colorOf(id, was.color) !== L.colorOf(id, now.color)) lines.push(h`<span class="diff"><b>色</b> <i class="sw" style="--c:var(--c${L.colorOf(id, was.color)})"></i> → <i class="sw" style="--c:var(--c${L.colorOf(id, now.color)})"></i></span>`);
   if (kind === 'setting') return h`<div class="row"><span class="mid"><span class="t">年の区切り: ${facts(now)[0][1]}</span></span></div>`;
   if (kind === 'tag') { const up = S.node(now.parent)?.name || groupName(now.parent); return h`<div class="row"><span class="mid"><span class="t">${now.group ? '#' : now.icon ? `${now.icon} ` : ''}${now.name}</span>${up && h`<span class="s">${now.group ? '#' : ''}${up}の中</span>`}${lines}</span></div>`; }
   const t = S.describe(now);
-  return h`<div class="row">${catIcon(S.catMap().get(t.categoryId))}<span class="mid"><span class="t">${[now.place, now.item, now.memo].filter(Boolean).join('・') || catNames(t)}</span><span class="s">${kind === 'tx' ? now.date.replace(/-/g, '/') : freqLabel(now)}　${catNames(t)}</span>${lines}</span><span class="amt num">${yen(now.amount)}</span></div>`;
+  return h`<div class="row">${catIcon(S.catMap().get(t.categoryId))}<span class="mid"><span class="t">${now.name || [now.place, now.item, now.memo].filter(Boolean).join('・') || catNames(t)}</span><span class="s">${kind === 'tx' ? now.date.replace(/-/g, '/') : kind === 'reminder' ? `毎月${now.day === 31 ? '末日' : `${now.day}日`}` : freqLabel(now)}　${catNames(t)}</span>${lines}</span>${kind === 'reminder' ? '' : h`<span class="amt num">${yen(now.amount)}</span>`}</div>`;
 }
 
 // ---------- シート（入力・編集） ----------
@@ -463,11 +473,11 @@ const EMOJI = [...new Intl.Segmenter('ja').segment('🍚🍞🥬🍱☕🍰🍻�
 const kidRows = (f, level) => h`<h2 style="margin:18px 0 4px">${LEVEL[level]}</h2>${f.genres.map((g, i) => h`<div class="g-row"><input data-g="${i}" value="${g.name}" placeholder="名前" aria-label="${LEVEL[level]}の名前"><button class="mv" data-a="g-move" data-i="${i}" data-n="-1" aria-label="上へ" ${i === 0 && 'disabled'}>↑</button><button class="mv" data-a="g-move" data-i="${i}" data-n="1" aria-label="下へ" ${i === f.genres.length - 1 && 'disabled'}>↓</button><button class="btn sm" data-a="g-open" data-i="${i}">${level === 2 ? `編集${g.subs?.length ? `（小${g.subs.length}）` : ''}` : '移動・削除'}</button></div>`)}<button class="btn sm" style="margin-top:12px" data-a="g-add">${LEVEL[level]}を追加</button>`;
 const sheets = {
   tx(f) {
-    return shell(f.id ? '記録を編集' : '入力', h`${amountBox(f)}${field('日付', h`<input type="date" data-f="date" value="${f.date}" required>`)}${common(f)}
+    return shell(f.title || (f.id ? '記録を編集' : '入力'), h`${amountBox(f)}${field('日付', h`<input type="date" data-f="date" value="${f.date}" required>`)}${common(f)}
       ${field('メモ', memoInput(f.memo))}
       <div class="field marks"><span>払い戻し</span><div class="chips" role="group" aria-label="払い戻し">${Object.entries(REFUND).map(([v, l]) => h`<button data-a="refund" data-v="${v}" aria-pressed="${String(f.refund === v)}">${l}</button>`)}</div></div>
       ${field('集計', h`<span style="display:flex;align-items:center;gap:10px"><input type="checkbox" data-f="excluded" ${f.excluded && 'checked'}>集計に含めない</span>`)}`,
-    f.pad ? padKeys() : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="del-tx">削除</button><button class="btn" data-a="dup-tx">複製</button>` : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`);
+    f.pad ? padKeys() : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="del-tx">削除</button><button class="btn" data-a="dup-tx">複製</button>` : f.newId ? '' : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`);
   },
   rec(f) {
     return shell(f.id ? '繰り返しを編集' : '繰り返しを追加', h`${amountBox(f)}
@@ -511,6 +521,25 @@ const sheets = {
       <p class="sub" style="margin-top:12px">${keeps ? '移し先に同じ名前のカテゴリがあるときは、1つにまとめます。' : ''}${stays ? 'これまでの記録も、新しい場所で表示・集計します。' : `「${n.name}」はカテゴリの一覧から消えます。`}${kids && !keeps ? `中にある${down}も消えます。` : ''}</p>${f.count ? pickList(f) : ''}`,
     h`<div class="sh-foot"><button class="btn" data-a="close">やめる</button><button class="btn pri" data-a="shift-do">${stays ? '移動する' : f.level === 1 && to ? '統合して削除' : f.count ? 'まとめて削除' : '削除する'}</button></div>`, '');
   },
+  // 離れた月や年へ移る。記録のない月は薄く出す
+  when(f) {
+    const all = S.txs(), months = new Set(all.map((t) => t.date.slice(0, 7))), yearly = f.mode === 'year', cur = yearly ? ui.year : ui.period, now = yearly ? L.yearOf(curPeriod(), firstMonth()) : curPeriod();
+    const yearAt = (ym) => (yearly ? L.yearOf(ym, firstMonth()) : Number(ym.slice(0, 4))), has = new Set([...months].map(yearAt)), low = Math.min(yearAt(curPeriod()), f.year, ...has), high = Math.max(yearAt(curPeriod()), f.year, ...has);
+    const years = Array.from({ length: high - low + 1 }, (_, i) => high - i), cell = (v, l, on) => h`<button data-a="when-go" data-v="${v}" class="${on ? '' : 'none'} ${v === now ? 'now' : ''}" aria-pressed="${String(v === cur)}">${l}</button>`;
+    return shell(yearly ? '年を選ぶ' : '月を選ぶ', yearly ? h`<div class="when">${years.map((y) => cell(y, yearName(y), has.has(y)))}</div>` : h`<div class="period"><button data-a="when-year" data-v="${f.year - 1}" aria-label="前の年">${icon('left')}</button><select data-f="year" data-redraw aria-label="年">${years.map((y) => h`<option value="${y}" ${y === Number(f.year) && 'selected'}>${y}年</option>`)}</select><button data-a="when-year" data-v="${f.year + 1}" aria-label="次の年">${icon('right')}</button></div>
+      <div class="when">${Array.from({ length: 12 }, (_, i) => { const ym = `${f.year}-${String(i + 1).padStart(2, '0')}`; return cell(ym, `${i + 1}月`, months.has(ym)); })}</div>`,
+    h`<div class="sh-foot"><button class="btn" data-a="when-go" data-v="${now}">${yearly ? `今年${firstMonth() === 1 ? '' : '度'}` : '今月'}へ</button></div>`, '');
+  },
+  // 毎月の入力のリマインド
+  rem(f) {
+    const cur = curPeriod(), next = L.addMonths(cur, 1), starts = [...new Set([f.start0, cur, next].filter(Boolean))].sort();
+    return shell(f.id ? 'リマインドを編集' : 'リマインドを追加', h`${field('名前', h`<input data-f="name" value="${f.name}" placeholder="例: 電気料金" autocomplete="off" ${f.id ? '' : raw('autofocus')}>`)}
+      ${field('毎月の日', h`<select data-f="day">${Array.from({ length: 31 }, (_, i) => option(String(i + 1), i === 30 ? '末日' : `${i + 1}日`, String(f.day)))}</select>`)}
+      ${field('いつから', h`<select data-f="start">${starts.map((ym) => option(ym, `${mlabel(ym)}分から${ym === cur ? '（今月）' : ym === next ? '（来月）' : ''}`, f.start))}</select>`)}${common(f)}
+      ${field('知らせる', h`<span style="display:flex;align-items:center;gap:10px"><input type="checkbox" data-f="active" ${f.active && 'checked'}>有効にする</span>`)}
+      <p class="sub" style="margin-top:10px">その日が来ると、金額を入力するまでホームに表示します。ここで選んだカテゴリやお店は、入力画面にはじめから入ります。</p>`,
+    f.id && h`<div class="sh-foot"><button class="btn danger" data-a="del-rem">削除</button><button class="btn pri" data-a="submit">保存</button></div>`);
+  },
   // 保存していない変更の一覧。確かめてから保存に進む
   changes(f) {
     const count = f.groups.map((g) => `${g.name}${g.list.length.toLocaleString()}件`), all = f.groups.flatMap((g) => g.list);
@@ -522,7 +551,7 @@ const sheets = {
   confirm(f) { return h`<div class="sh-body" style="padding-top:calc(env(safe-area-inset-top) + 24px)"><h2 style="font-size:1.1rem">${f.title}</h2><div style="margin-top:10px">${f.text}</div></div><div class="sh-foot"><button class="btn" data-a="close">${f.yes ? 'やめる' : '閉じる'}</button>${f.yes ? h`<button class="btn pri" data-a="confirm-yes">${f.yes}</button>` : ''}</div>`; },
 };
 // カテゴリを使っている記録と繰り返しの数
-const uses = (id) => { const k = KEYS[S.node(id).path.length]; return [...S.txs(), ...S.recurring()].filter((t) => t[k] === id).length; };
+const uses = (id) => { const k = KEYS[S.node(id).path.length]; return [...S.txs(), ...S.recurring(), ...S.reminders()].filter((t) => t[k] === id).length; };
 const confirmSheet = (title, text, yes, fn) => openSheet({ kind: 'confirm', title, text, yes, fn });
 const blankTx = (o = {}) => ({ kind: 'tx', type: 'payment', expr: '', date: today(), categoryId: null, genreId: null, subId: null, own: [], off: [], place: '', item: '', memo: '', excluded: false, refund: '', pad: touch, ...o });
 const toForm = (kind, o) => ({ place: '', item: '', memo: '', ...o, kind, expr: String(o.amount ?? ''), pad: false });
@@ -572,8 +601,8 @@ async function submit(next) {
     const base = { type: f.type, amount, categoryId: f.categoryId, genreId: f.genreId || null, subId: f.subId || null, own: f.own, off: f.off.filter((x) => catMarks(f).includes(x)), place: f.place.trim(), item: f.item.trim(), memo: f.memo.trim() };
     if (f.kind === 'tx') {
       if (!L.isDate(f.date)) return toast('日付を入力してください');
-      await S.save('tx', { ...base, id: f.id, date: f.date, excluded: !!f.excluded, ...(f.refund && { refund: f.refund }), createdAt: f.createdAt || Date.now(), ...(f.recurringId && { recurringId: f.recurringId }), ...(f.importId && { importId: f.importId }) });
-      if (!f.id) { ui.period = L.periodOf(f.date); ui.year = L.yearOf(ui.period, firstMonth()); }
+      await S.save('tx', { ...base, id: f.id || f.newId, date: f.date, excluded: !!f.excluded, ...(f.refund && { refund: f.refund }), createdAt: f.createdAt || Date.now(), ...(f.recurringId && { recurringId: f.recurringId }), ...(f.importId && { importId: f.importId }) });
+      if (!f.id && !f.newId) { ui.period = L.periodOf(f.date); ui.year = L.yearOf(ui.period, firstMonth()); }
       toast(`${yen(amount)}を${f.id ? '更新' : '記録'}しました`);
       if (next) { openSheet(blankTx({ date: f.date, place: f.place, categoryId: f.categoryId })); render(); return; }
     } else {
@@ -587,13 +616,21 @@ async function submit(next) {
       const n = await S.runRecurring();
       toast(n ? `保存し、${n}件を記録しました` : '保存しました');
     }
+  } else if (f.kind === 'rem') {
+    const name = f.name.trim(), old = f.id && S.reminders().find((x) => x.id === f.id);
+    if (!name) return toast('名前を入力してください');
+    if (!f.categoryId) return toast('カテゴリを選んでください');
+    // 止めていた間の分は、再開してもさかのぼって知らせない
+    const start = old && !old.active && f.active && f.start < curPeriod() ? curPeriod() : f.start;
+    await S.save('reminder', { id: f.id, name, day: Number(f.day), start, active: !!f.active, categoryId: f.categoryId, genreId: f.genreId || null, subId: f.subId || null, own: f.own, off: f.off.filter((x) => catMarks(f).includes(x)), place: f.place.trim(), item: f.item.trim() });
+    toast('保存しました');
   } else if (f.kind === 'group') {
     if (!await saveGroupForm(f)) return;
     if (f.back) { render(true); return actions['mk-edit']({ id: f.back }); }
   } else if (f.kind === 'mid') { if (!await saveMid(f)) return; render(true); return openCat(f.catId);
   } else if (f.kind === 'cat') { if (!await saveCat(f)) return; }
   // 直したときは、見ていた場所に戻る
-  closeSheet(); render(!!f.id);
+  closeSheet(); render(!!f.id || !!f.newId || f.kind === 'rem');
 }
 
 // ---------- 操作 ----------
@@ -607,6 +644,18 @@ const go = (p) => { if (location.hash === `#/${p}`) render(); else location.hash
 async function tidyOut(list, out) { await S.setTidy({ ...list, out: [...out] }); ui.tidy.copied.clear(); ui.tidy.view = null; render(true); }
 const actions = {
   refund: (d) => { form.refund = form.refund === d.v ? '' : d.v; drawSheet(); },
+  when: (d) => openSheet({ kind: 'when', mode: d.v, year: Number(ui.period.slice(0, 4)) }),
+  'when-year': (d) => { form.year = Number(d.v); drawSheet(); },
+  'when-go': (d) => {
+    if (form.mode === 'year') ui.year = Number(d.v); else { ui.period = d.v; ui.year = L.yearOf(ui.period, firstMonth()); ui.day = null; }
+    ui.limit = 300; closeSheet(); render(true);
+  },
+  // 毎月の入力のリマインド
+  'rem-new': () => openSheet({ ...blankTx(), kind: 'rem', pad: false, name: '', day: String(Number(today().slice(8))), start: curPeriod(), active: true }),
+  'rem-edit': (d) => { const r = S.reminders().find((x) => x.id === d.id); openSheet({ ...toForm('rem', r), start0: r.start }); },
+  'del-rem': () => { const { id, name } = form; confirmSheet(`「${name}」のリマインドを削除しますか？`, 'これまでに入力した記録は残ります。', '削除する', async () => { await S.remove([id]); render(true); }); },
+  'rem-fill': (d) => { const r = S.pending().find((x) => x.id === d.id && x.ym === d.ym); if (r) openSheet(blankTx({ newId: L.entryId(r.id, r.ym), title: `${r.name}（${Number(r.ym.slice(5))}月分）`, date: r.date, categoryId: r.categoryId, genreId: r.genreId, subId: r.subId, own: r.own, off: r.off, place: r.place || '', item: r.item || '' })); },
+  'rem-skip': async (d) => { const r = S.reminders().find((x) => x.id === d.id), undo = await S.skipReminder(d.id, d.ym); render(true); toast(`${r.name}の${Number(d.ym.slice(5))}月分を消しました`, { label: '元に戻す', fn: async () => { await undo(); render(true); } }); },
   add: (d) => openSheet(blankTx({ ...(d.d && { date: d.d }) })),
   edit: (d) => { const t = S.txs().find((x) => x.id === d.id); if (t) openSheet(toForm('tx', t)); },
   close: closeSheet,
@@ -767,12 +816,12 @@ const actions = {
 async function run(name, data) { try { await actions[name]?.(data); } catch (e) { console.error(e); toast(e.message || '処理できませんでした'); } }
 document.addEventListener('click', (e) => { const el = e.target.closest('[data-a]'); if (el) { e.preventDefault(); run(el.dataset.a, el.dataset); } else if (e.target.closest('[data-amount]') && touch && form && !form.pad) { form.pad = true; drawSheet(); } });
 sheet.addEventListener('cancel', () => { form = null; });
-sheet.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && e.target.matches('input:not([type=checkbox])') && ['tx', 'rec', 'cat'].includes(form?.kind)) { e.preventDefault(); if (touch) e.target.blur(); else submit(); } });
+sheet.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && e.target.matches('input:not([type=checkbox])') && ['tx', 'rec', 'rem', 'cat'].includes(form?.kind)) { e.preventDefault(); if (touch) e.target.blur(); else submit(); } });
 sheet.addEventListener('input', (e) => {
   const el = e.target, k = el.dataset.f;
   if (el.dataset.g) form.genres[el.dataset.g].name = el.value;
   if (!k) return;
-  form[k] = el.type === 'checkbox' ? el.checked : el.value;
+  form[k] = el.type === 'checkbox' ? el.checked : form.kind === 'when' ? Number(el.value) : el.value;
   if (k === 'memo') fitMemo();
   if (k === 'expr') $('#calc').textContent = calcText(form);
   if (k === 'pickCat') form.pickGenre = form.pickSub = '';
@@ -836,7 +885,7 @@ const route = () => { const r = location.hash.slice(2).split('/')[0]; return Obj
 const SUB = ['transfer', 'recurring', 'categories', 'marks', 'tidy'];
 function drawNav(r) {
   const a = (id, ic, l, cls = '') => h`<a href="#/${id}" class="${cls}" ${r === id || (id === 'settings' && SUB.includes(r) && !(innerWidth >= 820 && r === 'recurring')) ? raw('aria-current="page"') : ''}>${icon(ic)}${l}</a>`;
-  nav.innerHTML = h`<span class="brand">家計簿</span>${a('home', 'home', 'ホーム')}${a('history', 'list', '履歴')}<button class="add" data-a="add">${icon('plus')}入力</button>${a('analysis', 'chart', '分析')}${a('recurring', 'repeat', '繰り返し', 'wide')}${a('settings', 'gear', '設定')}`;
+  nav.innerHTML = h`<span class="brand">家計簿</span>${a('home', 'home', 'ホーム', S.pending().length ? 'has' : '')}${a('history', 'list', '履歴')}<button class="add" data-a="add">${icon('plus')}入力</button>${a('analysis', 'chart', '分析')}${a('recurring', 'repeat', '繰り返し', 'wide')}${a('settings', 'gear', '設定')}`;
 }
 function render(keep) {
   const r = route(), y = scrollY;
@@ -857,7 +906,9 @@ async function autoExport() {
   if (S.isMac) { await actions['save-file'](); return; }
   if ($('#banner')) $('#banner').outerHTML = banner();
 }
-const refresh = async () => { if (document.visibilityState === 'visible') { await S.runRecurring(); await autoExport(); } };
+// 開いたまま日付が変わったら、その日のリマインドを出す
+let drawnOn = today();
+const refresh = async () => { if (document.visibilityState === 'visible') { await S.runRecurring(); if (drawnOn !== today() && !sheet.open && !typing()) { drawnOn = today(); render(true); } await autoExport(); } };
 document.addEventListener('visibilitychange', refresh);
 setInterval(refresh, 60000);
 

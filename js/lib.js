@@ -86,7 +86,7 @@ export const percent = (sum, base) => (base > 0 ? (sum / base) * 100 : 0);
 
 // 以前の形（大カテゴリの中に genres を入れ、記録が categoryId・genreId を持つ）を、タグの形にする。
 // 更新時刻はそのまま引き継ぐので、どの端末で変換しても同じ結果になる
-const isOldForm = (r) => r.kind === 'category' || ((r.kind === 'tx' || r.kind === 'recurring') && ('categoryId' in r.data || 'genreId' in r.data));
+const isOldForm = (r) => r.kind === 'category' || ((r.kind === 'tx' || r.kind === 'recurring' || r.kind === 'reminder') && ('categoryId' in r.data || 'genreId' in r.data));
 // 収入・口座・予算と、月の開始日の設定は使わないので、以前のデータやファイルに入っていても読み飛ばす
 export function upgrade(records) {
   const isIncome = (r) => (r.kind === 'category' || r.kind === 'tag') && r.data.type === 'income';
@@ -215,16 +215,34 @@ export function generateRecurring(rules, exists, until) {
   return out;
 }
 
+// ---------- 毎月の入力のリマインド ----------
+// 金額が毎月変わるものを、日にちが来たら入力するように知らせる。{ name, day, start: 'YYYY-MM', active, 分類やお店 }
+// 入力した記録と「なし」にした印のIDは、項目と月から決める。どちらの端末で入力しても、受け渡したあとは1つになる
+export const entryId = (id, ym) => `rem-${id}-${ym}`;
+export const skipId = (id, ym) => `skip-${id}-${ym}`;
+// まだ入力していない分。done は、記録か「なし」の印があるかを調べる関数
+export function pendingReminders(list, done, now) {
+  const out = [];
+  for (const r of list) {
+    if (!r.active) continue;
+    for (let ym = r.start; `${ym}-01` <= now; ym = addMonths(ym, 1)) {
+      const [y, m] = ym.split('-').map(Number), date = `${ym}-${pad(Math.min(Number(r.day), lastDay(y, m)))}`;
+      if (date <= now && !done(entryId(r.id, ym)) && !done(skipId(r.id, ym))) out.push({ ...r, ym, date });
+    }
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
 // ---------- MacとiPhoneの受け渡しファイル ----------
-const KINDS = ['tx', 'tag', 'account', 'category', 'budget', 'recurring', 'setting'];
-// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=あり, done=済み）。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
-export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 6, from, createdAt,
+const KINDS = ['tx', 'tag', 'account', 'category', 'budget', 'recurring', 'reminder', 'setting'];
+// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=あり, done=済み）。版7から毎月の入力のリマインド。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
+export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 7, from, createdAt,
   records: records.map(({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted })) });
 export function unpackRecords(text) {
   let j;
   try { j = JSON.parse(text); } catch { j = null; }
   if (j?.app !== 'kakeibo' || !Array.isArray(j.records)) throw new Error('家計簿の受け渡しファイルではありません');
-  if (![1, 2, 3, 4, 5, 6].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
+  if (![1, 2, 3, 4, 5, 6, 7].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
   const ok = (r) => r && typeof r.id === 'string' && r.id && r.id.length <= 200 && KINDS.includes(r.kind) && r.data && typeof r.data === 'object' && !Array.isArray(r.data)
     && Number.isSafeInteger(r.updatedAt) && r.updatedAt >= 0;
   if (!j.records.every(ok)) throw new Error('ファイルの内容が壊れています。もう一度送ってください');
