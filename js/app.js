@@ -185,8 +185,8 @@ const views = {
   analysis() {
     if (ui.an === (isIn() ? 'mark' : 'about')) ui.an = 'cat';
     const tabs = h`<div class="seg" role="group" aria-label="分析するもの">${[['out', '支出'], ['in', '収入'], ['pl', '収支'], ['asset', '資産']].map(([v, l]) => h`<button data-a="side" data-v="${v}" aria-pressed="${String((ui.side || 'out') === v)}">${l}</button>`)}</div>${W.trends[ui.side] ? '' : seg('an', ui.an, [['cat', 'カテゴリ'], ['trend', '推移'], ['year', '年間表'], ['by', isIn() ? '支払元' : 'お店'], isIn() ? ['about', '名目'] : ['mark', 'タグ']])}`;
-    if (W.trends[ui.side]) return h`${head('分析')}${plTabs('analysis')}${ui.side === 'pl' ? viewSeg() : ''}${tabs}${W.trends[ui.side]()}`;
-    return h`${head('分析')}${plTabs('analysis')}${viewSeg()}${tabs}${isIn() ? h`<div class="filters two in">${incFilters('anPayer', 'anAbout')}</div>` : ''}${analysis[ui.an]()}`;
+    // 上の2段（見方、分析するもの）は、何を選んでも同じ位置に出す
+    return h`${head('分析')}${viewSeg()}${tabs}${W.trends[ui.side] ? W.trends[ui.side]() : h`${isIn() ? h`<div class="filters two in">${incFilters('anPayer', 'anAbout')}</div>` : ''}${analysis[ui.an]()}`}`;
   },
   recurring() {
     const rs = S.recurring(), ms = S.reminders(), due = new Set(S.pending().map((r) => r.id)), place = (r) => { const n = S.node(r.subId || r.genreId || r.categoryId); return n ? n.path.map((x) => S.node(x).name).join(' › ') : '未分類'; };
@@ -341,7 +341,6 @@ function jumpTo(year) {
   $(`.mon[data-ym^="${year}"]`).scrollIntoView();
 }
 // せまい画面では、下のメニューの「収支」から支出の分析へ移る
-const plTabs = (cur) => h`<div class="seg tabs-n" role="group">${[['pl', '収支'], ['analysis', '分析']].map(([v, l]) => h`<button data-a="go" data-v="${v}" aria-pressed="${String(v === cur)}">${l}</button>`)}</div>`;
 const spanRange = () => (ui.span === 'year' ? L.yearRange(ui.year, firstMonth()) : L.periodRange(ui.period)), spanTx = () => L.inRange(sideAll(), spanRange());
 const spanNav = () => h`${seg('span', ui.span, [['month', '月ごと'], ['year', '年ごと']])}${ui.span === 'year' ? yearNav() : periodNav()}`;
 // 記録のある最初の年から今年までの、年ごとの支出。途中の年には、数えている期間（part）を付ける
@@ -1043,7 +1042,7 @@ const actions = {
   },
   'td-undo': async () => { const { fn } = ui.tidy.undo; ui.tidy.undo = null; await fn(); render(true); toast('元に戻しました'); },
 };
-const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, plTabs, blankTx, catPicker, txRow, amountBox, padKeys, touch, editTx: (id) => actions.edit({ id }) });
+const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, blankTx, catPicker, txRow, amountBox, padKeys, touch, editTx: (id) => actions.edit({ id }) });
 const B = bank({ ui, head, option, toast, render }, W);
 for (const M of [W, B]) { Object.assign(views, M.views); Object.assign(sheets, M.sheets); Object.assign(actions, M.actions); }
 actions.side = (d) => { Object.assign(ui, { side: d.v, anCat: null, anGenre: null, trendCat: '', trendMark: '', anPayer: '', anAbout: '' }); render(true); };
@@ -1126,8 +1125,8 @@ addEventListener('scroll', () => tip.classList.remove('on'), { passive: true });
 const route = () => { const r = location.hash.slice(2).split('/')[0]; return Object.hasOwn(views, r) ? r : 'home'; };
 const SUB = ['transfer', 'recurring', 'categories', 'marks', 'tidy', 'bank'];
 function drawNav(r) {
-  const a = (id, ic, l, cls = '') => h`<a href="#/${id}" class="${cls}" ${r === id || (id === 'pl' && r === 'analysis' && innerWidth < 820) || (id === 'settings' && SUB.includes(r) && !(innerWidth >= 820 && r === 'recurring')) ? raw('aria-current="page"') : ''}>${icon(ic)}${l}</a>`;
-  nav.innerHTML = h`<span class="brand">家計簿</span>${a('home', 'home', 'ホーム', S.pending().length || W.waiting() ? 'has' : '')}${a('history', 'list', '履歴')}<button class="add" data-a="add">${icon('plus')}入力</button>${a('pl', 'flow', '収支')}${a('assets', 'bank', '資産')}${a('analysis', 'chart', '分析', 'wide')}${a('recurring', 'repeat', '繰り返し', 'wide')}${a('settings', 'gear', '設定', 'wide')}`;
+  const a = (id, ic, l, cls = '') => h`<a href="#/${id}" class="${cls}" ${r === id || (id === 'settings' && SUB.includes(r) && !(innerWidth >= 820 && r === 'recurring')) ? raw('aria-current="page"') : ''}>${icon(ic)}${l}</a>`;
+  nav.innerHTML = h`<span class="brand">家計簿</span>${a('home', 'home', 'ホーム', S.pending().length || W.waiting() ? 'has' : '')}${a('history', 'list', '履歴')}<button class="add" data-a="add">${icon('plus')}入力</button>${a('pl', 'flow', '収支')}${a('assets', 'bank', '資産')}${a('analysis', 'chart', '分析')}${a('recurring', 'repeat', '繰り返し', 'wide')}${a('settings', 'gear', '設定', 'wide')}`;
 }
 function render(keep) {
   const r = route(), y = scrollY;

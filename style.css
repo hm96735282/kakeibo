@@ -32,10 +32,10 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 
 /* 骨組み */
 #main{padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 96px);max-width:1080px;margin:0 auto}
-#nav{position:fixed;inset:auto 0 0 0;z-index:5;display:grid;grid-template-columns:repeat(5,1fr);background:var(--surface);border-top:1px solid var(--line);padding:6px 6px calc(env(safe-area-inset-bottom) + 4px)}
+#nav{position:fixed;inset:auto 0 0 0;z-index:5;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--surface);border-top:1px solid var(--line);padding:6px 6px calc(env(safe-area-inset-bottom) + 4px)}
 #nav a,#nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:48px;font-size:.7rem;color:var(--ink2);text-decoration:none;border-radius:10px}
 #nav a[aria-current]{color:var(--accent);font-weight:700}
-#nav .add{color:var(--on-accent);background:var(--accent);border-radius:16px;margin:0 8px;font-weight:700}
+#nav .add{color:var(--on-accent);background:var(--accent);border-radius:16px;margin:0 3px;font-weight:700}
 #nav .brand,#nav .wide{display:none}
 .head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;min-height:40px}
 .head .left{display:flex;align-items:center;gap:6px}
@@ -260,7 +260,7 @@ div.sumline{display:flex;align-items:center;justify-content:space-between;gap:12
 .prog{display:block;height:12px;border-radius:6px;margin:10px 0 6px;background:linear-gradient(90deg,var(--accent) var(--p),var(--sunken) var(--p))}
 .head .right{display:flex;align-items:center;gap:6px}.head .gear{display:grid;place-items:center;width:40px;height:40px;color:var(--ink2);margin-right:-8px}
 .cal .num.plus{color:color-mix(in srgb,var(--c3) 62%,var(--ink))}
-@media(min-width:820px){.head .gear,.tabs-n{display:none}}
+@media(min-width:820px){.head .gear{display:none}}
 
 /* ホームのお知らせ */
 #notices h2{display:flex;align-items:center;gap:8px}#notices .count{background:var(--accent);color:var(--on-accent);border-radius:99px;min-width:22px;padding:1px 7px;text-align:center;font-size:.8rem;line-height:1.5}
