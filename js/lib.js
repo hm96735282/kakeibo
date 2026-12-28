@@ -91,9 +91,15 @@ export const percent = (sum, base) => (base > 0 ? (sum / base) * 100 : 0);
 const isOldForm = (r) => r.kind === 'category' || ((r.kind === 'tx' || r.kind === 'recurring' || r.kind === 'reminder') && ('categoryId' in r.data || 'genreId' in r.data));
 // ---------- 収入のカテゴリ ----------
 // 支出と同じ大・中・小のタグで、大カテゴリの type を earn にする（以前の、使わなくなった収入のカテゴリは income）
+// 奨学金の貸与型。選ぶと収入ではなく借金として記録し、借金のほうに loan の印を付ける
+export const LOAN_ID = 'n05-2';
+// 印がなかったころの借金は、どれも貸与型の奨学金だった（本人に確認済み）。印のない版が使われなくなる日より前のものだけを移す
+const LOAN_BEFORE = Date.parse('2027-01-01T00:00:00+09:00');
+const loanForm = (r) => (r.kind === 'asset' && !r.deleted && r.data.type === 'debt' && r.data.loan === undefined && (r.data.createdAt || 0) < LOAN_BEFORE ? { ...r, data: { ...r.data, loan: 'auto' } } : r);
 const top = (id, order, name, icon, color, genres = []) => ({ id, kind: 'category', data: { type: 'earn', name, icon, color, order, hidden: false, genres } });
 export const EARNS = [top('n01', 0, '勤労収入', '💼', 23, [{ id: 'n01-1', name: '給与' }, { id: 'n01-2', name: '賞与' }, { id: 'n01-3', name: '手当' }]), top('n02', 1, '金融収入', '🏦', 30, [{ id: 'n02-1', name: '利息' }, { id: 'n02-2', name: '配当・分配金' }]),
-  top('n03', 2, '公的給付', '🏛️', 21, [{ id: 'n03-1', name: '特別給付金' }]), top('n04', 3, '保険金', '🛡️', 29, [{ id: 'n04-1', name: '海外旅行保険', subs: [{ id: 'n04-1-1', name: '治療費用' }, { id: 'n04-1-2', name: '遅延見舞金' }] }])];
+  top('n03', 2, '公的給付', '🏛️', 21, [{ id: 'n03-1', name: '特別給付金' }]), top('n04', 3, '保険金', '🛡️', 29, [{ id: 'n04-1', name: '海外旅行保険', subs: [{ id: 'n04-1-1', name: '治療費用' }, { id: 'n04-1-2', name: '遅延見舞金' }] }]),
+  top('n05', 4, '奨学金', '🎓', 26, [{ id: 'n05-1', name: '給付型' }, { id: LOAN_ID, name: '貸与型' }])];
 export const INTEREST = 'n02-1';
 // 1段だけだったころの収入の種類と、今のカテゴリ
 const EARN_OLD = { salary: ['n01', 'n01-1'], bonus: ['n01', 'n01-2'], interest: ['n02', INTEREST], dividend: ['n02', 'n02-2'], benefit: ['n03'] };
@@ -122,6 +128,7 @@ export function upgrade(records) {
     if (unused(r)) return [];
     if (r.kind === 'income' && r.data.type === 'refund') return [{ ...r, kind: 'move' }];
     if (r.kind === 'income' || r.kind === 'source') return [earnForm(r)];
+    if (r.kind === 'asset') return [loanForm(r)];
     if ('fromAccountId' in r.data || 'toAccountId' in r.data) { const { fromAccountId, toAccountId, ...data } = r.data; r = { ...r, data }; }
     if (!isOldForm(r)) return [r];
     if (r.kind === 'category') {
@@ -348,8 +355,13 @@ export const markLabels = (groups, sep = ' › ') => {
 export function templateAdditions(template, recs) {
   const tags = [...recs.values()].filter((r) => r.kind === 'tag' && !r.deleted);
   const old = !tags.some((r) => /^k\d+$/.test(r.id)); // まだ以前の構成。収入のカテゴリだけを足す
-  const spot = (r) => JSON.stringify([!!r.data.group, r.data.parent || null, r.data.name, r.data.type === 'earn']), taken = new Set(tags.map(spot));
-  return template.filter((r) => (!old || /^n\d/.test(r.id)) && !recs.has(r.id) && !taken.has(spot(r)));
+  const spot = (r) => JSON.stringify([!!r.data.group, r.data.parent || null, r.data.name, r.data.type === 'earn']), taken = new Map(tags.map((r) => [spot(r), r.id])), to = new Map();
+  // 自分で作った同じ名前のカテゴリがあれば、その下に中カテゴリを足す
+  return template.filter((r) => !old || /^n\d/.test(r.id)).flatMap((r) => {
+    if (to.has(r.data.parent)) r = { ...r, data: { ...r.data, parent: to.get(r.data.parent) } };
+    const id = recs.has(r.id) ? null : taken.get(spot(r)); if (id) to.set(r.id, id);
+    return id || recs.has(r.id) ? [] : [r];
+  });
 }
 // ---------- Claudeで過去の記録を整理する ----------
 // 送るのは「お店・品目・今のカテゴリ」だけ。金額・日付・メモは入れない。同じ組み合わせは1行にまとめる。

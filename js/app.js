@@ -78,7 +78,7 @@ const FLOWS = Object.fromEntries([['x-lent', '立替払い', '🏢', 3], ['x-rep
 const flowId = (t) => (t.refund ? 'x-lent' : t.entry ? { repay: 'x-repay', pay: 'x-pay' }[t.type] || 'x-lend' : 'x-flow');
 const catOf = (id) => S.catMap().get(id) || FLOWS[id];
 // カテゴリごとの集計に使う支出。現金収支では、返済などを、カテゴリとは別のものとして足す
-const flows = (tx, r) => { if (!cashView()) return tx; const es = W.entries().filter((e) => e.side === 'tx'); return [...tx.map((t) => ((t.refund ? lentIn() : t.flow) ? { ...t, orig: t, categoryId: flowId(t), genreId: null, subId: null } : t)), ...(r ? L.inRange(es, r) : es).map((e) => ({ ...e, orig: e, categoryId: flowId(e), marks: [] }))]; };
+const flows = (tx, r) => { if (!cashView()) return tx; const es = W.entries().filter((e) => e.side === 'tx'); return [...tx.map((t) => ((t.refund ? lentIn() : t.flow) ? { ...t, orig: t, categoryId: flowId(t), genreId: null, subId: null } : t)), ...(r ? L.inRange(es, r) : es).map((e) => ({ ...e, orig: e, categoryId: flowId(e), genreId: null, subId: null, marks: [] }))]; };
 // 分析に使う収入。引き出しは、利息の分だけを実収入のカテゴリに入れる。現金収支では、借入なども別に足す
 const earnings = () => W.entries().flatMap((e) => {
   const one = (o) => ({ ...e, genreId: null, subId: null, marks: [], place: e.payer || (e.entry === 'income' ? '' : W.entryName(e)), ...o, orig: e, entry: null, inc: true, excluded: false }), cash = cashView();
@@ -292,11 +292,11 @@ function filtered() {
   });
   return tx;
 }
-// 支出以外の記録。カテゴリや立替払いで絞り込んでいるときは出さない
+// 支出以外の記録。カテゴリや立替払いで絞り込んでいるときは出さない。「奨学金 › 貸与型」で絞り込むと、返済も出す
 function others() {
   if (ui.mark || ui.refund || (ui.cat && !S.isEarn(ui.cat))) return [];
   const q = ui.q.normalize('NFKC').trim().toLowerCase(), qn = q.replace(/[,¥]/g, ''), r = q ? null : histRange();
-  return W.entries().filter((e) => (!(ui.payer || ui.about) || (e.entry === 'income' && incFit(e, ui.payer, ui.about))) && (!ui.cat || [e.categoryId, e.genreId, e.subId].includes(ui.cat)) && (!ui.only || e.entry === ui.only || e.side === ui.only) && (!r || (e.date >= r.start && e.date <= r.end)) && (!q || String(e.amount) === qn || [e.title, e.sub].some((x) => x.normalize('NFKC').toLowerCase().includes(q))));
+  return W.entries().filter((e) => (!(ui.payer || ui.about) || (e.entry === 'income' && incFit(e, ui.payer, ui.about))) && (!ui.cat || [e.categoryId, e.genreId, e.subId].includes(ui.cat)) && (!ui.only || e.entry === ui.only || e.side === ui.only || (ui.only === 'income' && S.isEarn(ui.cat))) && (!r || (e.date >= r.start && e.date <= r.end)) && (!q || String(e.amount) === qn || [e.title, e.sub].some((x) => x.normalize('NFKC').toLowerCase().includes(q))));
 }
 // せまい画面のカレンダーでは大きい金額を「56万」のように縮める
 const calNum = (n) => (innerWidth < 820 && Math.abs(n) >= 100000 ? `${Math.round(n / 10000)}万` : n.toLocaleString());
@@ -548,6 +548,7 @@ function changeRow({ id, kind, how, now, was }) {
   if (id.startsWith('setting-trip-')) { const t = S.txs().find((x) => x.id === id.slice(13)); return h`<div class="row"><span class="mid"><span class="t wrap">出張の記録を「${now.value === 'lent' ? '立替払い' : '実支出のまま'}」に決めた印</span>${t ? h`<span class="s">${t.date.replace(/-/g, '/')}　${catNames(t)}</span>` : ''}</span>${t ? h`<span class="amt num">${yen(t.amount)}</span>` : ''}</div>`; }
   if (id === 'setting-lentCash') return h`<div class="row"><span class="mid"><span class="t">立替払いの数え方: 現金収支に${now.value ? '含める' : '含めない'}</span></span></div>`;
   if (id === 'setting-refundFee') return h`<div class="row"><span class="mid"><span class="t">参加費の記録をまとめて「立替払い」にした印</span></span></div>`;
+  if (id === 'setting-loanSeen' || id === 'setting-loanKeep') return h`<div class="row"><span class="mid"><span class="t wrap">${id === 'setting-loanSeen' ? '借入を「奨学金 › 貸与型」に移した知らせを確認した印' : '奨学金の返済と思われる支出を、支出のまま残すことにした印'}</span></span></div>`;
   if (id === 'setting-slipKeep') return h`<div class="row"><span class="mid"><span class="t wrap">源泉徴収票との差として足した給与を残すことにした印</span></span></div>`;
   if (id === 'setting-backKeep') return h`<div class="row"><span class="mid"><span class="t">以前の「立替の戻り」を残すことにした印</span></span></div>`;
   if (id === 'setting-fuelOnce') return h`<div class="row"><span class="mid"><span class="t">ガソリンの記録を車とバイクに分け終えた印</span></span></div>`;
@@ -611,7 +612,7 @@ function pickList(f) {
   const all = affected(f), list = shown(f), low = KEYS[f.level + 1];
   if (!all.length) return '';
   const count = (key) => [...all.reduce((m, t) => (key(t) ? m.set(key(t), (m.get(key(t)) || 0) + 1) : m), new Map())].sort((a, b) => b[1] - a[1]);
-  const opts = (kids) => kids.filter((n) => n.id !== f.id).map((n) => [n.id, n.name]), cat = S.node(f.pickCat), mid = S.node(f.pickGenre), lows = low ? count((t) => t[low]) : [];
+  const opts = (kids) => kids.filter((n) => n.id !== f.id && !S.isLoan(n.id)).map((n) => [n.id, n.name]), cat = S.node(f.pickCat), mid = S.node(f.pickGenre), lows = low ? count((t) => t[low]) : [];
   const sel = (k, label, list) => h`<select data-f="${k}" data-redraw aria-label="${label}">${option('', k === 'pickCat' ? '大カテゴリを選ぶ' : `${label}なし`, f[k])}${list.map(([v, l]) => option(v, l, f[k]))}</select>`;
   return h`<h2 style="margin:22px 0 4px">記録ごとに移し先を選ぶ</h2><p class="sub">選ばなかった記録は、上の移し先になります。${f.picks.size ? `いま${f.picks.size}件に別の移し先を付けています。` : ''}</p>
     ${field('絞り込み', h`<select data-f="by" data-redraw>${option('', `すべて（${all.length}件）`, f.by)}${lows.length ? h`<optgroup label="${LEVEL[f.level + 1]}">${lows.map(([g, n]) => option(`g${g}`, `${S.node(g).name}（${n}件）`, f.by))}</optgroup>` : ''}<optgroup label="${S.isEarn(f.id) ? '支払元' : 'お店'}">${count((t) => t.place).map(([p, n]) => option(`p${p}`, `${p}（${n}件）`, f.by))}</optgroup></select>`)}
@@ -946,8 +947,8 @@ const actions = {
     else if (e.length < 40) e = (e + d.v).replace(/(^|[÷×−+])0+(?=\d)/g, '$1');
     form.expr = e; $('[data-amount]', sheet).value = e; $('#calc').textContent = calcText(form);
   },
-  'pick-cat': (d) => { if (form.categoryId !== d.id) form.genreId = form.subId = null; form.categoryId = d.id; form.pad = false; autoRefund(form); drawSheet(); },
-  'pick-genre': (d) => { form.genreId = form.genreId === d.id ? null : d.id; form.subId = null; autoRefund(form); drawSheet(); },
+  'pick-cat': (d) => { if (form.kind === 'mv') return form.categoryId !== d.id && W.leaveLoan(d.id); if (form.categoryId !== d.id) form.genreId = form.subId = null; form.categoryId = d.id; form.pad = false; autoRefund(form); drawSheet(); },
+  'pick-genre': (d) => { if (form.kind === 'mv') return W.leaveLoan(form.categoryId, S.isLoan(d.id) ? null : d.id); if (form.kind === 'income' && S.isLoan(d.id)) return W.toLoan(); form.genreId = form.genreId === d.id ? null : d.id; form.subId = null; autoRefund(form); drawSheet(); },
   'pick-sub': (d) => { form.subId = form.subId === d.id ? null : d.id; drawSheet(); },
   'del-tx': () => {
     const pays = W.duePays(form.id), ids = [form.id, ...pays.flatMap((m) => [m.id, `fee-${m.id}`].filter((id) => S.record(id) && !S.record(id).deleted))];

@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { EARNS, INTEREST, changeKind, colorOf, exportDue, findPath, freeColor, earnKind, generateRecurring, joinTwins, newerRecords, packRecords, pendingReminders, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { EARNS, LOAN_ID, nameKey, INTEREST, changeKind, colorOf, exportDue, findPath, freeColor, earnKind, generateRecurring, joinTwins, newerRecords, packRecords, pendingReminders, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 import { duePayments, dueValues, heldAt, run } from './money.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
@@ -261,6 +261,9 @@ export function removeGroup(id) {
 // 番号と記録の対応は、この端末の中だけに置く。保存や受け渡しのファイルには入れない
 export const tidy = () => meta.tidy;
 export const setTidy = (v) => inOrder(async () => { await write((s, m) => m.put(v, 'tidy')); meta.tidy = v; });
+// 「奨学金 › 貸与型」のカテゴリ。名前や場所を変えてもIDで分かる。自分で作った同じ名前のものでもよい
+export const loanNode = () => { const own = node(LOAN_ID); if (own) return own; const id = earns().find((c) => nameKey(c.name) === '奨学金')?.genres.find((g) => nameKey(g.name) === '貸与型')?.id; return id && node(id); };
+export const isLoan = (id) => !!id && loanNode()?.id === id;
 export const pathOf = (leaf) => Object.values(view().classify(leaf ? [leaf] : [])).filter(Boolean);
 // 一覧の行に当たる今の記録。一覧を作ったあとにカテゴリを移していても、今の場所に読み替えて探す
 export function tidyMatches() {
