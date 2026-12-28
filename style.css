@@ -214,7 +214,7 @@ tr.sum th,tr.sum td,td.sum{font-weight:700}
 .td-bad{margin:10px 0;font-size:.88rem}.td-bad summary{cursor:pointer;color:var(--warn);font-weight:600}.td-bad p{margin:8px 0;overflow-wrap:anywhere}
 .row .s.tags{color:var(--accent);white-space:normal}
 .field.marks{align-items:start;padding:12px 0 0}.field.marks>span{line-height:36px}
-.split-pick .chips{min-height:80px;align-content:start}.split-pick+.sub{margin:0 0 14px}
+.split-pick .chips{min-height:80px;align-content:start}.split-pick+.sub,.paid-pick+.sub{margin:0 0 14px}
 .mk-row{display:flex;align-items:center;gap:8px;padding-left:calc(var(--lv)*26px);padding-right:16px;border-bottom:1px solid var(--line)}
 .mk-row .row{flex:1;min-width:0;border:0}.mk-row .btn{flex:none}.mk-row .pick:disabled{opacity:.55}
 .row.kid{padding-left:40px}

@@ -100,7 +100,7 @@ export function sums(log, start, end) {
 }
 
 // 期間の収支を、2つの基準で出すための内訳。
-//   cash: 預金・現金の増減 = 実収支（まだ払っていない支出を除く） + 印の付いた分 + 借入 − 返済 − 未払い分の支払い + ほかの出し入れ（others）
+//   cash: 預金・現金の増減 = 実収支（まだ払っていない支出を除く） + 印の付いた分 + 借入 − 返済 − 未払い精算 + ほかの出し入れ（others）
 //   net:  純資産の増減     = 実収支 + 印の付いた分 + 損益 + 合わせた分 + 前からある分の登録
 export function statement(log, start, end) {
   const s = { incomes: [], expenses: [], loans: [], repaid: [], paid: [], others: new Map(), gains: [], ...sums(log, start, end) };

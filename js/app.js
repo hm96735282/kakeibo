@@ -66,7 +66,7 @@ const groupName = (id) => S.groups().find((g) => g.id === id)?.name || '';
 // 立替払いの印。以前の「立替払い」と同じ refund: 'wait' のまま使うので、記録の書き換えはいらない
 const REFUND = { wait: '立替払い' };
 // 履歴の絞り込みに使う、実支出・実収入のほかの区分。入力の区分と同じ分け方にする
-const SPLITS = { tx: { ...REFUND, repay: '借金の返済', lend: '定期預金・債権の預け入れ', buy: '株式の購入', due: '未払い', pay: '未払い分の支払い' }, income: { borrow: '借入', back: '定期預金・債権の引き出し', sell: '株式の売却' } }, splitName = (v) => SPLITS.tx[v] || SPLITS.income[v];
+const SPLITS = { tx: { ...REFUND, repay: '借金の返済', lend: '定期預金・債権の預け入れ', buy: '株式の購入' }, income: { borrow: '借入', back: '定期預金・債権の引き出し', sell: '株式の売却' } }, PAID = { due: L.PAID.due, pay: L.PAID.pay }, splitName = (v) => SPLITS.tx[v] || PAID[v] || SPLITS.income[v];
 // 見方は2つ。どの画面でも同じものを使う
 //   現金収支（cash）: 預金・現金が動いた分。返済、預け入れなども支出に数え、未払いは数えない
 //   実収支（net）: 実収入と実支出。未払いも数え、返済などは数えない
@@ -78,7 +78,7 @@ const counted = (tx) => tx.filter(counts).map((t) => (t.entry ? { ...t, excluded
 const spent = (tx) => L.spent(counted(tx)), groupSum = (tx, key) => L.groupSum(counted(tx), key);
 const inName = () => (cashView() ? '収入' : '実収入'), outName = () => (cashView() ? '支出' : '実支出');
 // 現金収支で、実支出のカテゴリと並べて出すもの
-const FLOWS = Object.fromEntries([['x-lent', '立替払い', '🏢', 3], ['x-repay', '返済', '💳', 4], ['x-lend', '預け入れ', '🏦', 1], ['x-pay', '未払い分の支払い', '⏳', 5], ['x-flow', '実支出に入れない記録', '🔁', 0], ['y-borrow', '借入', '💳', 4], ['y-back', '定期預金などの引き出し', '🏦', 1], ['y-flow', '実収入に入れない記録', '🔁', 0]].map(([id, name, icon, color]) => [id, { id, name, icon, color, genres: [], kids: [] }]));
+const FLOWS = Object.fromEntries([['x-lent', '立替払い', '🏢', 3], ['x-repay', '返済', '💳', 4], ['x-lend', '預け入れ', '🏦', 1], ['x-pay', L.PAID.pay, '⏳', 5], ['x-flow', '実支出に入れない記録', '🔁', 0], ['y-borrow', '借入', '💳', 4], ['y-back', '定期預金などの引き出し', '🏦', 1], ['y-flow', '実収入に入れない記録', '🔁', 0]].map(([id, name, icon, color]) => [id, { id, name, icon, color, genres: [], kids: [] }]));
 const flowId = (t) => (t.refund ? 'x-lent' : t.entry ? { repay: 'x-repay', pay: 'x-pay' }[t.type] || 'x-lend' : 'x-flow');
 const catOf = (id) => S.catMap().get(id) || FLOWS[id];
 // カテゴリごとの集計に使う支出。現金収支では、返済などを、カテゴリとは別のものとして足す
@@ -186,7 +186,7 @@ const views = {
       <div class="filters"><div class="search"><input type="search" data-i="q" value="${ui.q}" placeholder="お店・支払元・名目・メモ・金額で全期間を検索" aria-label="検索"></div></div>
       ${seg('only', side, [['tx', '支出'], ['income', '収入']])}
       ${h`<div class="filters">${catFilters('cat', 'mark')}
-      <select data-i="refund" aria-label="区分で絞り込む">${opt('', '区分: 指定なし', ui.refund)}${Object.entries(SPLITS[side]).map(([v, l]) => opt(v, l, ui.refund))}</select>
+      <select data-i="refund" aria-label="区分${side === 'tx' ? 'と支払い状況' : ''}で絞り込む">${opt('', '区分: 指定なし', ui.refund)}${side === 'tx' ? h`<optgroup label="区分">${Object.entries(SPLITS.tx).map(([v, l]) => opt(v, l, ui.refund))}</optgroup><optgroup label="支払い状況（実支出）">${Object.entries(PAID).map(([v, l]) => opt(v, l, ui.refund))}</optgroup>` : Object.entries(SPLITS[side]).map(([v, l]) => opt(v, l, ui.refund))}</select>
       ${side === 'tx' ? '' : incFilters('payer', 'about')}</div>`}
       <div id="hist">${histBody()}</div>`;
   },
@@ -282,7 +282,7 @@ function pickSide(v) {
   if (S.isEarn(ui.cat) !== (v === 'income')) ui.cat = '';
   if (v !== 'income') ui.payer = ui.about = '';
   if (v === 'income') ui.mark = '';
-  if (!SPLITS[v][ui.refund]) ui.refund = '';
+  if (!SPLITS[v][ui.refund] && !(v === 'tx' && PAID[ui.refund])) ui.refund = '';
 }
 const belongs = (t, id) => [t.categoryId, t.genreId, t.subId, ...t.marks].includes(id);
 // 履歴に出す期間。全期間なら null
@@ -301,7 +301,7 @@ function filtered() {
   return tx;
 }
 // 支出以外の記録。借入や株式の売却などは収入に、返済や預け入れなどは支出に並べる（sideOf）。年末の時価のようにお金が動かないものは出さず、「資産」から見る。支出のカテゴリや集計タグで絞り込んでいるときは出さない。「奨学金 › 貸与型」で絞り込むと、返済も出す
-const sideOf = (e) => (e.entry === 'income' || SPLITS.income[e.split] ? 'income' : SPLITS.tx[e.split] ? 'tx' : '');
+const sideOf = (e) => (e.entry === 'income' || SPLITS.income[e.split] ? 'income' : SPLITS.tx[e.split] || PAID[e.split] ? 'tx' : '');
 function others() {
   if (ui.mark || (ui.cat && !S.isEarn(ui.cat))) return [];
   const q = ui.q.normalize('NFKC').trim().toLowerCase(), qn = q.replace(/[,¥]/g, ''), r = q || ui.refund ? null : histRange();
@@ -550,7 +550,7 @@ function changeGroups() {
 const catNames = (t) => [t.categoryId, t.genreId, t.subId].filter(Boolean).map((id) => S.node(id)?.name).filter(Boolean).join(' › ') || '未分類';
 // 見比べる項目。[項目名, 表示する文字] を同じ順で返す
 const FACTS = {
-  tx: (d) => { const t = S.describe(d); return [['日付', d.date?.replace(/-/g, '/')], ['金額', yen(d.amount)], ['カテゴリ', catNames(t)], ['集計タグ', L.markLabels(S.groups())(t.marks).join('、')], ['お店', d.place], ['品目', d.item], ['メモ', d.memo], ['区分', d.refund ? REFUND.wait : d.flow ? '実支出に入れない' : d.due ? '未払い' : '実支出'], ['集計', d.excluded ? '含めない' : '含める']]; },
+  tx: (d) => { const t = S.describe(d); return [['日付', d.date?.replace(/-/g, '/')], ['金額', yen(d.amount)], ['カテゴリ', catNames(t)], ['集計タグ', L.markLabels(S.groups())(t.marks).join('、')], ['お店', d.place], ['品目', d.item], ['メモ', d.memo], ['区分', d.refund ? REFUND.wait : d.flow ? '実支出に入れない' : '実支出'], ...(d.refund || d.flow ? [] : [['支払い状況', d.due ? '未払い' : '支払済']]), ['集計', d.excluded ? '含めない' : '含める']]; },
   recurring: (d) => { const { 0: date, ...t } = FACTS.tx(d); return [...Object.values(t), ['頻度', freqLabel(d)], ['開始日', d.start], ['終了日', d.end], ['自動記録', d.active ? '有効' : '無効']]; },
   reminder: (d) => { const { 0: date, 1: amount, ...t } = FACTS.tx(d); return [['名前', d.name], ['毎月の日', d.day === 31 ? '末日' : `${d.day}日`], ...Object.values(t).slice(0, 4), ['いつから', d.start && mlabel(d.start)], ['知らせる', d.active ? '有効' : '無効']]; },
   tag: (d) => [['名前', d.name], ['アイコン', d.icon], ['場所', S.node(d.parent)?.name || groupName(d.parent)], ['並び順', String((d.order ?? 0) + 1)], ['入力画面', d.hidden ? '出さない' : '出す'], ['集計タグ', (d.marks || []).map(groupName).filter(Boolean).join('、')]],
@@ -777,7 +777,7 @@ const inputDate = () => lastDate || today();
 const entered = (f) => { if (!f.id && L.isDate(f.date)) lastDate = f.date; };
 // 新しい入力の日付の欄。今日でないときは色を変え、今日に戻すボタンを出す
 const notToday = (f) => (L.isDate(f.date) && f.date !== today() ? 'off' : '');
-const dateInput = (f, label = '日付') => (f.id || f.newId ? field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`) : h`<div class="dt ${notToday(f)}">${field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`)}<button data-a="date-today">今日に戻す</button></div>`);
+const dateInput = (f, label = '日付') => (f.id || f.newId || (f.kind === 'mv' && f.from?.id) ? field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`) : h`<div class="dt ${notToday(f)}">${field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`)}<button data-a="date-today">今日に戻す</button></div>`);
 const blankTx = (o = {}) => ({ kind: 'tx', type: 'payment', expr: '', date: inputDate(), categoryId: null, genreId: null, subId: null, own: [], off: [], place: '', item: '', memo: '', excluded: false, refund: '', pad: touch, ...o });
 // 出張の交通費・宿泊費・参加費は、新しく付けるときだけ、はじめから「立替払い」にする。区分を手で変えたあとは触らない
 function autoRefund(f) {
@@ -824,7 +824,7 @@ async function saveCat(f) {
 async function submit(next) {
   const f = form;
   if (f.kind === 'shift') return actions['shift-do']();
-  if (W.submits[f.kind]) { if (!await W.submits[f.kind](f)) return; if (f.kind === 'income' || f.kind === 'mv') entered(f); if (next) { f.expr = f.memo = ''; actions.kind({ v: 'income' }); } else closeSheet(); render(true); return; }
+  if (W.submits[f.kind]) { if (!await W.submits[f.kind](f)) return; if (f.kind === 'income' || (f.kind === 'mv' && !f.undo)) entered(f); if (next) { f.expr = f.memo = ''; actions.kind({ v: 'income' }); } else closeSheet(); render(true); return; }
   if (f.kind === 'tx' || f.kind === 'rec') {
     const amount = L.calc(f.expr);
     if (amount === null) return toast(f.expr ? '金額の式を読み取れません' : '金額を入力してください');
@@ -834,7 +834,7 @@ async function submit(next) {
       if (!L.isDate(f.date)) return toast('日付を入力してください');
       const paid = f.id ? W.duePays(f.id) : [], due = f.due && !f.refund && !f.flow;
       if (due && amount <= 0) return toast('「未払い」の支出は、0より大きい金額にしてください');
-      if (paid.length && !due) return toast('支払いの記録があるので、「未払い」のままにしてください。変えるときは、先に履歴から支払いの記録を削除します');
+      if (paid.length && !due) return toast('支払いの記録があるので、支払い状況は「未払い」のままにしてください。変えるときは、先に履歴から支払いの記録を削除します');
       if (paid.length && amount < paid.reduce((n, m) => n + m.amount, 0)) return toast('すでに払った額より少なくはできません');
       if (paid.some((m) => m.date < f.date)) return toast('支払いの記録より後の日付にはできません');
       await S.save('tx', { ...base, id: f.id || f.newId, date: f.date, excluded: !!f.excluded, ...(f.refund ? { refund: f.refund } : f.flow ? { flow: true } : f.due && { due: true }), createdAt: f.createdAt || Date.now(), ...(f.recurringId && { recurringId: f.recurringId }), ...(f.incomeId && { incomeId: f.incomeId }), ...(f.importId && { importId: f.importId }) });

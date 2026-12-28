@@ -4,6 +4,8 @@
 const pad = (n) => String(n).padStart(2, '0');
 const utc = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
 const str = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+// 実支出の「支払い状況」の言葉
+export const PAID = { paid: '支払済', due: '未払い', pay: '未払い精算' };
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 export const addDays = (s, n) => { const d = utc(s); d.setUTCDate(d.getUTCDate() + n); return str(d); };
 export const weekday = (s) => utc(s).getUTCDay();
