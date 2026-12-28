@@ -204,7 +204,7 @@ const views = {
       ${item('recurring', 'repeat', '繰り返し', '家賃などの自動記録と、毎月の入力のリマインド')}${item('categories', 'tag', 'カテゴリ', '支出と収入の、大・中・小カテゴリの編集')}${item('marks', 'tag', '集計タグ', 'カテゴリとは別に、横断して集計する')}</div></section>
       <section class="card"><div class="rows"><label class="row"><span class="ico svg">${icon('cal')}</span><span class="mid"><span class="t">年の区切り</span><span class="s">分析の年の範囲</span></span><select class="inp" style="width:auto" data-i="yearType">${[['calendar', '暦年（1月〜12月）'], ['fiscal', '年度（4月〜翌3月）']].map(([v, l]) => h`<option value="${v}" ${(firstMonth() === 4) === (v === 'fiscal') && 'selected'}>${l}</option>`)}</select></label></div></section>
       <section class="card"><h2>立替払いの数え方</h2><p class="sub" style="margin:6px 0 12px">立替払いを「現金収支」と「預金・現金」に含めるかどうかを選びます。「実収支」には、どちらでも含めません。</p><div class="seg" role="group" aria-label="立替払いの数え方" style="margin-bottom:10px">${[['', '含めない'], ['1', '含める']].map(([v, l]) => h`<button data-a="lent-cash" data-v="${v}" aria-pressed="${String((S.setting('lentCash') === true) === !!v)}">${l}</button>`)}</div><p class="sub">${S.setting('lentCash') === true ? '立替払いも支出として合計やグラフに出し、預金・現金から引きます。戻った分は記録しないので、預金・現金は、立替払いの分だけ実際より少なくなっていきます。' : '同じ額があとで戻るものとみなし、合計は別に出します。'}記録は変わらないので、いつでも切り替えられます。</p></section>
-      <section class="card"><div class="rows">${item('bank', 'bank', '過去の収入を入れる', '通帳のCSVからの取り込みと、源泉徴収票との照らし合わせ')}${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
+      <section class="card"><div class="rows">${item('bank', 'bank', '過去の収入を入れる', '通帳のCSVから取り込みます')}${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
       <section class="card"><div class="rows">${item('transfer', 'swap', '保存と受け渡し', `ファイルへの保存・読み込みと、${S.isMac ? 'iPhone' : 'Mac'}との受け渡し`)}</div></section>`;
   },
   marks() {
@@ -522,7 +522,7 @@ const FACTS = {
 function changeRow({ id, kind, how, now, was }) {
   if (W.facts[kind]) { const f = W.facts[kind], was0 = how === 'edit' && was ? f(was) : null; return h`<div class="row"><span class="mid"><span class="t">${W.changeTitle(kind, now)}</span><span class="s">${now.date?.replace(/-/g, '/')}</span>${was0 ? f(now).map(([k, v], i) => ((was0[i][1] || '') !== (v || '') ? h`<span class="diff"><b>${k}</b> <del>${was0[i][1] || 'なし'}</del> → <ins>${v || 'なし'}</ins></span>` : '')) : ''}</span>${now.amount !== undefined ? h`<span class="amt num">${yen(now.amount)}</span>` : ''}</div>`; }
   if (id === 'setting-start') return h`<div class="row"><span class="mid"><span class="t">預金・現金のはじめの設定</span></span><span class="amt num">${yen(now.value.cash)}</span></div>`;
-  if (id.startsWith('setting-slip-')) return h`<div class="row"><span class="mid"><span class="t">${id.slice(13)}年の源泉徴収票</span></span><span class="amt num">${yen(now.value.pay)}</span></div>`;
+  if (id.startsWith('setting-slip-')) return h`<div class="row"><span class="mid"><span class="t">${id.slice(13)}年の源泉徴収票の額（今は使いません）</span></span><span class="amt num">${yen(now.value.pay)}</span></div>`;
   if (id === 'setting-rate') return h`<div class="row"><span class="mid"><span class="t">見込みの税率: ${now.value}%</span></span></div>`;
   if (now.skip) return h`<div class="row"><span class="mid"><span class="t">${S.reminders().find((r) => r.id === now.of)?.name || '削除したリマインド'}</span><span class="s">${mlabel(now.ym)}分を「なし」か「入力済み」にする印</span></span></div>`;
   const facts = FACTS[kind] || (() => []), old = how === 'edit' && was ? facts(was) : [];
@@ -532,6 +532,7 @@ function changeRow({ id, kind, how, now, was }) {
   if (id.startsWith('setting-trip-')) { const t = S.txs().find((x) => x.id === id.slice(13)); return h`<div class="row"><span class="mid"><span class="t wrap">出張の記録を「${now.value === 'lent' ? '立替払い' : '実支出のまま'}」に決めた印</span>${t ? h`<span class="s">${t.date.replace(/-/g, '/')}　${catNames(t)}</span>` : ''}</span>${t ? h`<span class="amt num">${yen(t.amount)}</span>` : ''}</div>`; }
   if (id === 'setting-lentCash') return h`<div class="row"><span class="mid"><span class="t">立替払いの数え方: 現金収支に${now.value ? '含める' : '含めない'}</span></span></div>`;
   if (id === 'setting-refundFee') return h`<div class="row"><span class="mid"><span class="t">参加費の記録をまとめて「立替払い」にした印</span></span></div>`;
+  if (id === 'setting-slipKeep') return h`<div class="row"><span class="mid"><span class="t wrap">源泉徴収票との差として足した給与を残すことにした印</span></span></div>`;
   if (id === 'setting-backKeep') return h`<div class="row"><span class="mid"><span class="t">以前の「立替の戻り」を残すことにした印</span></span></div>`;
   if (id === 'setting-fuelOnce') return h`<div class="row"><span class="mid"><span class="t">ガソリンの記録を車とバイクに分け終えた印</span></span></div>`;
   if (kind === 'setting') return h`<div class="row"><span class="mid"><span class="t">年の区切り: ${facts(now)[0][1]}</span></span></div>`;
@@ -1043,9 +1044,8 @@ const actions = {
   'td-undo': async () => { const { fn } = ui.tidy.undo; ui.tidy.undo = null; await fn(); render(true); toast('元に戻しました'); },
 };
 const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, plTabs, blankTx, catPicker, txRow, amountBox, padKeys, touch, editTx: (id) => actions.edit({ id }) });
-const B = bank({ ui, form: () => form, head, field, option, shell, toast, render, openSheet, closeSheet, confirmSheet, seg }, W);
+const B = bank({ ui, head, option, toast, render }, W);
 for (const M of [W, B]) { Object.assign(views, M.views); Object.assign(sheets, M.sheets); Object.assign(actions, M.actions); }
-Object.assign(W.submits, B.submits);
 actions.side = (d) => { Object.assign(ui, { side: d.v, anCat: null, anGenre: null, trendCat: '', trendMark: '', anPayer: '', anAbout: '' }); render(true); };
 actions['hist-about'] = (d) => { ui.about = d.v; ui.limit = 300; render(true); };
 actions['pl-in'] = (d) => { actions['pl-cat'](d); ui.side = 'in'; };
@@ -1059,7 +1059,7 @@ sheet.addEventListener('input', (e) => {
   if (el.dataset.g) form.genres[el.dataset.g].name = el.value;
   if (!k) return W.input(el);
   form[k] = el.type === 'checkbox' ? el.checked : form.kind === 'when' ? Number(el.value) : el.value;
-  W.input(el); B.input(el);
+  W.input(el);
   if (k === 'memo') fitMemo();
   if (k === 'expr') $('#calc').textContent = calcText(form);
   if (k === 'pickCat') form.pickGenre = form.pickSub = '';
