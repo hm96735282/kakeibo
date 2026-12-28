@@ -102,7 +102,7 @@ function known(ctx) {
   for (const t of dues.values()) add(t.id, 'due', t, { name: dueName(t, ctx), amount: t.amount, cat: ctx.catOf(t).join(' > ') });
   for (const m of ctx.moves) {
     const a = assets.get(m.assetId), t = dues.get(m.assetId);
-    if (a?.type === 'stock' && ['buy', 'sell', 'value'].includes(m.type)) add(m.id, m.type, m, { name: a.name, acct: a.acct, amount: m.amount, ...(m.type === 'sell' && { tax: m.tax || 0, ...(m.held && { sold: m.sold, held: m.held }) }) });
+    if (a?.type === 'stock' && (['buy', 'sell'].includes(m.type) || (m.type === 'value' && m.date.endsWith('-12-31')))) add(m.id, m.type, m, { name: a.name, acct: a.acct, amount: m.amount, ...(m.type === 'sell' && { tax: m.tax || 0, ...(m.held && { sold: m.sold, held: m.held }) }) });
     else if (a?.type === 'deposit' && m.type === 'back') add(m.id, 'back', m, { name: a.name, amount: m.amount, part: !!m.part, from: a.date });
     else if (t && m.type === 'pay') { const fee = fees.get(`fee-${m.id}`) || 0; add(m.id, 'pay', m, { name: dueName(t, ctx), amount: m.amount + fee, part: !!m.part, from: t.date, ...(m.part && fee && { tax: fee }) }); }
   }

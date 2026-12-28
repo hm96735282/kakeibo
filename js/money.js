@@ -159,7 +159,7 @@ const VALUE_FROM = 2026;
 export function dueValues(data, today) {
   if (!data.start) return null;
   data = { ...data, txs: [], incomes: [] };
-  const has = new Set(data.moves.filter((m) => m.type === 'value').map((m) => `${m.assetId}-${m.date.slice(0, 4)}`));
+  const has = new Set(data.moves.filter((m) => m.type === 'value' && m.date.endsWith('-12-31')).map((m) => `${m.assetId}-${m.date.slice(0, 4)}`));
   for (let y = Math.max(VALUE_FROM, Number(data.start.date.slice(0, 4))); `${y + 1}-02-01` <= today; y++) { // 証券会社の書類が届く、翌年の2月から
     const list = heldAt(data, y).filter((x) => !has.has(`${x.id}-${y}`));
     if (list.length) return { year: y, ids: list.map((x) => x.id) };
