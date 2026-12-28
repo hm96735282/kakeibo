@@ -175,5 +175,7 @@ export function dueValues(data, today) {
   }
   return null;
 }
-// その年の12月31日に持っていた株式と、時価に直す前の帳簿の額
-export const heldAt = (data, year) => [...run({ ...data, txs: [], incomes: [], moves: data.moves.filter((m) => !(m.type === 'value' && m.date === `${year}-12-31`)) }, `${year}-12-31`).items.values()].filter((x) => x.type === 'stock' && (x.cost > 0 || x.book > 0));
+// その日に持っていたものと、その日の時価に直す前の帳簿の額
+export const holdAt = (data, date) => [...run({ ...data, txs: [], incomes: [], moves: data.moves.filter((m) => !(m.type === 'value' && m.date === date)) }, date).items.values()].filter((x) => (x.type === 'stock' ? x.cost > 0 || x.book > 0 : x.type === 'deposit' && x.left > 0));
+// その年の12月31日に持っていた株式
+export const heldAt = (data, year) => holdAt(data, `${year}-12-31`).filter((x) => x.type === 'stock');

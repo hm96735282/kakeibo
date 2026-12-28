@@ -303,7 +303,7 @@ function filtered() {
   });
   return tx;
 }
-// 支出以外の記録。借入や株式の売却などは収入に、返済や預け入れなどは支出に並べる（sideOf）。年末の時価のようにお金が動かないものは出さず、「資産」から見る。支出のカテゴリや集計タグでも、支出と同じように絞り込める。「奨学金 › 貸与型」で絞り込むと、返済も出す
+// 支出以外の記録。借入や株式の売却などは収入に、返済や預け入れなどは支出に並べる（sideOf）。時価のようにお金が動かないものは出さず、「資産」から見る。支出のカテゴリや集計タグでも、支出と同じように絞り込める。「奨学金 › 貸与型」で絞り込むと、返済も出す
 const sideOf = (e) => (e.entry === 'income' || SPLITS.income[e.split] ? 'income' : SPLITS.tx[e.split] || PAID[e.split] ? 'tx' : '');
 function others() {
   const q = ui.q.normalize('NFKC').trim().toLowerCase(), qn = q.replace(/[,¥]/g, ''), r = q || ui.refund ? null : histRange();
