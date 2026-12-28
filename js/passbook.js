@@ -37,7 +37,7 @@ export function parseBank(text, from = '0000-00-00') {
 export function assign(pays, taxes) {
   const out = new Map(pays.map((p) => [p.id, []]));
   for (const t of taxes) {
-    const near = pays.filter((p) => p.date.slice(0, 7) === t.date.slice(0, 7)), to = near.find((p) => p.date === t.date) || near.find((p) => p.type === 'salary') || near[0];
+    const near = pays.filter((p) => p.date.slice(0, 7) === t.date.slice(0, 7)), to = near.find((p) => p.date === t.date) || near.find((p) => p.kind === 'salary') || near[0];
     if (to) out.get(to.id).push(t);
   }
   return out;

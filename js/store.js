@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { changeKind, colorOf, exportDue, findPath, freeColor, generateRecurring, joinTwins, newerRecords, packRecords, pendingReminders, refundByDefault, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { EARNS, INTEREST, changeKind, colorOf, exportDue, findPath, freeColor, earnKind, generateRecurring, joinTwins, newerRecords, packRecords, pendingReminders, refundByDefault, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 import { duePayments, dueValues, heldAt, run } from './money.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
@@ -66,7 +66,7 @@ export const backupTime = () => meta[BACKUP]?.time;
 export const backupText = () => packRecords(meta[BACKUP].records, isMac ? 'mac' : 'iphone', meta[BACKUP].time);
 // 用意したカテゴリと集計タグの構成（タグの形）。どの端末でも同じIDになる
 let made;
-export const template = () => (made ??= fetch('seed.json').then((r) => r.json()).then(upgrade).catch((e) => { made = null; throw e; }));
+export const template = () => (made ??= fetch('seed.json').then((r) => r.json()).then((list) => upgrade([...list, ...EARNS])).catch((e) => { made = null; throw e; }));
 export async function init() {
   idb = await openDB();
   await loadAll();
@@ -104,7 +104,11 @@ const view = () => memo('view', () => tagView(new Map(all('tag').map(({ id, ...t
 const sorted = (t) => ({ ...t, ...(t.refund && { refund: 'wait' }), ...view().classify(t.tags), ...view().marksOf(t.tags, t.off) });
 export const txs = () => memo('tx', () => all('tx').map(sorted).sort((a, b) =>
   (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.createdAt || 0) - (a.createdAt || 0))));
-export const categories = () => memo('cat', () => view().cats.map((c) => ({ ...c, color: colorOf(c.id, c.color) })));
+const allCats = () => memo('cats', () => view().cats.map((c) => ({ ...c, color: colorOf(c.id, c.color) })));
+// 支出のカテゴリと、収入のカテゴリ
+export const categories = () => memo('cat', () => allCats().filter((c) => c.type !== 'earn'));
+export const earns = () => memo('earn', () => allCats().filter((c) => c.type === 'earn'));
+export const isEarn = (id) => node(node(id)?.path[0])?.type === 'earn';
 export const recurring = () => memo('rec', () => all('recurring').map(sorted));
 // 毎月の入力のリマインドと、まだ入力していない分
 export const reminders = () => memo('rem', () => all('reminder').filter((r) => !r.skip).map(sorted).sort((a, b) => a.day - b.day));
@@ -117,12 +121,13 @@ export const node = (id) => view().nodes.get(id);
 export const groups = () => view().groups;
 export const marksOn = (path) => view().marksOn(path.filter(Boolean));
 export const effective = (path, own, off) => view().effective(path.filter(Boolean), own, off);
-export const catMap = () => memo('catm', () => new Map(categories().map((c) => [c.id, c])));
+export const catMap = () => memo('catm', () => new Map(allCats().map((c) => [c.id, c])));
 export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r && !r.deleted ? r.data.value : d; };
 
 // ---------- 収入と、資産・借金 ----------
-export const incomes = () => memo('income', () => all('income'));
-export const sources = () => memo('source', () => all('source').sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)));
+// type は、給与や配当のように特別な扱いをするものだけに付く（lib.js の earnKind）。まとめたあとのカテゴリで決め、消したときは元のタグで決める
+export const incomes = () => memo('income', () => all('income').map((t) => { const s = sorted(t); return { ...s, type: earnKind([s.categoryId, s.genreId, s.subId].filter(Boolean)) || earnKind(t.tags || []) }; }));
+export const interestIn = () => view().classify([INTEREST]);
 export const assets = () => memo('asset', () => all('asset'));
 export const moves = () => memo('move', () => all('move'));
 // 預金・現金は、この日の0円から数える（本人の決定）。以前の setting-start は使わない
@@ -193,7 +198,7 @@ async function change(raw) {
 }
 // 記録に直接付けた集計タグは残し、カテゴリから付く分は新しいカテゴリに従う。
 // 記録ごとに移し先を選んだものだけは、記録のタグを付け替える。picks: 記録のID → [大, 中, 小カテゴリ]
-const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map(([id, path]) => { const { data } = recs.get(id); return { id, kind: 'tx', data: { ...data, tags: [...path.filter(Boolean), ...view().marksOf(data.tags).own] } }; });
+const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map(([id, path]) => { const { data } = recs.get(id); return { id, kind: recs.get(id).kind, data: { ...data, tags: [...path.filter(Boolean), ...view().marksOf(data.tags).own] } }; });
 // これまでの出張の記録に「立替払い」を付ける、1度だけの操作。済んだ印も一緒に書くので、受け渡したあとの端末でも繰り返さない
 const ONCE = 'setting-refundOnce', MADE_BEFORE = Date.parse('2026-12-28T06:00:00+09:00');
 export const refundTargets = () => (live(ONCE) ? [] : txs().filter((t) => !t.refund && refundByDefault(t) && (t.createdAt || 0) < MADE_BEFORE));
@@ -277,6 +282,20 @@ export function applyTidy(changes) {
     ids.forEach((id) => picks.set(id, got));
   }
   return change([...made.values(), ...retag(picks)]);
+}
+// 取り込んだ収入のカテゴリのうち、まだないものを作る記録と、名前の並びごとのIDを返す。paths: [[大, 中, 小の名前]]
+export function earnMaker(paths) {
+  const made = [], cats = earns().map((c) => ({ ...c, genres: c.genres.map((g) => ({ ...g, subs: [...g.subs] })) }));
+  const ids = paths.map((path) => {
+    const { ids: got, missing } = findPath(cats, path);
+    for (const name of missing) {
+      const id = `g-${uid()}`, level = got.length, up = level === 1 ? cats.find((c) => c.id === got[0]) : level === 2 ? cats.find((c) => c.id === got[0]).genres.find((g) => g.id === got[1]) : null, kids = !level ? cats : up.genres || up.subs, order = 100 + kids.length;
+      made.push({ id, kind: 'tag', data: level ? { name, parent: up.id, order } : { type: 'earn', name, icon: '💰', color: freeColor(cats), hidden: false, order, parent: null } });
+      kids.push(level ? { id, name, ...(level === 1 && { subs: [] }) } : { id, name, color: made.at(-1).data.color, genres: [] }); got.push(id);
+    }
+    return got;
+  });
+  return { made, ids };
 }
 // まだ以前の構成か。新しい構成は、もう一方の端末のファイルを読み込むと、記録と一緒にそろう
 const BEFORE = ['food', 'daily', 'transport'];

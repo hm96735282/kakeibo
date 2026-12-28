@@ -87,6 +87,28 @@ export const percent = (sum, base) => (base > 0 ? (sum / base) * 100 : 0);
 // 以前の形（大カテゴリの中に genres を入れ、記録が categoryId・genreId を持つ）を、タグの形にする。
 // 更新時刻はそのまま引き継ぐので、どの端末で変換しても同じ結果になる
 const isOldForm = (r) => r.kind === 'category' || ((r.kind === 'tx' || r.kind === 'recurring' || r.kind === 'reminder') && ('categoryId' in r.data || 'genreId' in r.data));
+// ---------- 収入のカテゴリ ----------
+// 支出と同じ大・中・小のタグで、大カテゴリの type を earn にする（以前の、使わなくなった収入のカテゴリは income）
+const top = (id, order, name, icon, color, genres = []) => ({ id, kind: 'category', data: { type: 'earn', name, icon, color, order, hidden: false, genres } });
+export const EARNS = [top('n01', 0, '勤労収入', '💼', 23, [{ id: 'n01-1', name: '給与' }, { id: 'n01-2', name: '賞与' }]), top('n02', 1, '金融収入', '🏦', 30, [{ id: 'n02-1', name: '利息' }, { id: 'n02-2', name: '配当・分配金' }]),
+  top('n03', 2, '公的給付', '🏛️', 21, [{ id: 'n03-1', name: '特別給付金' }]), top('n04', 3, '保険金', '🛡️', 29, [{ id: 'n04-1', name: '海外旅行保険', subs: [{ id: 'n04-1-1', name: '治療費用' }, { id: 'n04-1-2', name: '遅延見舞金' }] }])];
+export const INTEREST = 'n02-1';
+// 1段だけだったころの収入の種類と、今のカテゴリ
+const EARN_OLD = { salary: ['n01', 'n01-1'], bonus: ['n01', 'n01-2'], interest: ['n02', INTEREST], dividend: ['n02', 'n02-2'], benefit: ['n03'] };
+const EARN_NAME = { 給与: 'salary', 賞与: 'bonus', 利息: 'interest', '配当・分配金': 'dividend', 給付: 'benefit' };
+// 給与の天引きや配当の税金のように、特別な扱いをする収入の種類。タグのIDの並びから決める
+export const earnKind = (ids) => Object.keys(EARN_OLD).find((k) => EARN_OLD[k].at(-1) !== 'n03' && ids.includes(EARN_OLD[k].at(-1))) || (ids.includes('n03') ? 'benefit' : '');
+// CSVに書かれたカテゴリ（「大 > 中 > 小」か、1段だけだったころの名前）を、名前の並びか、決まったIDにする
+export function earnPath(text) {
+  const parts = text.split(/[>＞]/).map((x) => x.trim()).filter(Boolean).slice(0, 3), old = parts.length === 1 && Object.keys(EARN_NAME).find((n) => nameKey(n) === nameKey(parts[0]));
+  return old ? { id: EARN_OLD[EARN_NAME[old]].at(-1), parts: { 給付: ['公的給付'], 給与: ['勤労収入', '給与'], 賞与: ['勤労収入', '賞与'] }[old] || ['金融収入', old] } : { parts };
+}
+// 1段だけだったころの記録を、タグの形にする。更新時刻はそのままなので、どの端末で変換しても同じ結果になる
+function earnForm(r) {
+  if (r.kind === 'source') return { ...r, kind: 'tag', data: { type: 'earn', name: r.data.name, icon: r.data.icon, color: 17, order: 50, hidden: false, parent: null } };
+  if (r.kind !== 'income' || r.data.tags) return r;
+  const { type, ...data } = r.data; return { ...r, data: { ...data, tags: EARN_OLD[type] || (type ? [type] : []) } };
+}
 // 以前の形の収入（type が income の tx）・口座・予算と、月の開始日の設定は使わないので、入っていても読み飛ばす。今の収入は、種類が income の別の記録
 export function upgrade(records) {
   const isIncome = (r) => (r.kind === 'category' || r.kind === 'tag') && r.data.type === 'income';
@@ -97,6 +119,7 @@ export function upgrade(records) {
   return records.flatMap((r) => {
     if (unused(r)) return [];
     if (r.kind === 'income' && r.data.type === 'refund') return [{ ...r, kind: 'move' }];
+    if (r.kind === 'income' || r.kind === 'source') return [earnForm(r)];
     if ('fromAccountId' in r.data || 'toAccountId' in r.data) { const { fromAccountId, toAccountId, ...data } = r.data; r = { ...r, data }; }
     if (!isOldForm(r)) return [r];
     if (r.kind === 'category') {
@@ -170,7 +193,7 @@ export function tagView(tags) {
 // 残すほうはIDだけで決めるので、どの端末でまとめても同じ結果になる。記録に付いたタグは書き換えず、into で読み替える
 export function joinTwins(recs) {
   const live = [...recs.values()].filter((r) => r.kind === 'tag' && !r.deleted), tags = new Map(live.map((r) => [r.id, r.data])), changed = new Set(), set = (id, data) => { tags.set(id, data); changed.add(id); };
-  const rank = (id) => `${/^[km]\d/.test(id) ? 0 : 1}${id}`, first = tagView(new Map(tags)); // 用意した構成のタグを優先して残す
+  const rank = (id) => `${/^[kmn]\d/.test(id) ? 0 : 1}${id}`, first = tagView(new Map(tags)); // 用意した構成のタグを優先して残す
   let view = tagView(tags);
   // まとめたことを知らない端末で、残すはずのタグだけが消されていたら、まとめたほうを元のタグに戻す
   for (const [id, t] of tags) {
@@ -183,7 +206,7 @@ export function joinTwins(recs) {
     more = false;
     const same = new Map(), add = (type, parent, { id, name }) => { const k = JSON.stringify([type, parent || null, nameKey(name)]); same.set(k, [...(same.get(k) || []), id]); };
     view.groups.forEach((g) => add('group', g.parent, g));
-    for (const n of view.nodes.values()) if (/^k\d|^(g-)?[\da-f]{8}-/.test(n.id)) add('cat', n.path.at(-2), n); // 以前の構成のカテゴリは対象にしない
+    for (const n of view.nodes.values()) if (/^[kn]\d|^src-|^(g-)?[\da-f]{8}-/.test(n.id)) add(tags.get(n.path[0])?.type === 'earn' ? 'earn' : 'cat', n.path.at(-2), n); // 以前の構成のカテゴリは対象にしない
     for (const ids of same.values()) {
       if (ids.length < 2) continue;
       more = true;
@@ -282,14 +305,14 @@ export function pendingReminders(list, done, now) {
 
 // ---------- MacとiPhoneの受け渡しファイル ----------
 const KINDS = ['tx', 'tag', 'account', 'category', 'budget', 'recurring', 'reminder', 'setting', 'income', 'source', 'asset', 'move'];
-// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=払い戻しあり。今の画面では「立替払い」。以前の done=済みも、同じ印として読む）。版7から毎月の入力のリマインド。版8から収入（income）と、資産・借金（asset）とその動き（move）。版9から、立替の払い戻しを収入ではなく動き（move の refund）にし、自分で足した収入の種類（source）を持つ。版10から「出入りだけ」の印（flow）。版11から、まだ払っていない支出（due）と、その支払い（move の pay・waive）。版12から、借金の借り足し（move の more）。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
-export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 12, from, createdAt,
+// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=払い戻しあり。今の画面では「立替払い」。以前の done=済みも、同じ印として読む）。版7から毎月の入力のリマインド。版8から収入（income）と、資産・借金（asset）とその動き（move）。版9から、立替の払い戻しを収入ではなく動き（move の refund）にし、自分で足した収入の種類（source）を持つ。版10から「出入りだけ」の印（flow）。版11から、まだ払っていない支出（due）と、その支払い（move の pay・waive）。版12から、借金の借り足し（move の more）。版13から、収入のカテゴリも大・中・小のタグ（type が earn）。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
+export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 13, from, createdAt,
   records: records.map(({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted })) });
 export function unpackRecords(text) {
   let j;
   try { j = JSON.parse(text); } catch { j = null; }
   if (j?.app !== 'kakeibo' || !Array.isArray(j.records)) throw new Error('家計簿の受け渡しファイルではありません');
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
   const ok = (r) => r && typeof r.id === 'string' && r.id && r.id.length <= 200 && KINDS.includes(r.kind) && r.data && typeof r.data === 'object' && !Array.isArray(r.data)
     && Number.isSafeInteger(r.updatedAt) && r.updatedAt >= 0;
   if (!j.records.every(ok)) throw new Error('ファイルの内容が壊れています。もう一度送ってください');
@@ -322,9 +345,9 @@ export const markLabels = (groups, sep = ' › ') => {
 // 本人が消したものは記録（deleted）が残っているので戻さない。同じ場所に同じ名前のものを自分で作ってあれば足さない
 export function templateAdditions(template, recs) {
   const tags = [...recs.values()].filter((r) => r.kind === 'tag' && !r.deleted);
-  if (!tags.some((r) => /^k\d+$/.test(r.id))) return []; // まだ以前の構成
-  const taken = new Set(tags.map((r) => JSON.stringify([!!r.data.group, r.data.parent || null, r.data.name])));
-  return template.filter((r) => !recs.has(r.id) && !taken.has(JSON.stringify([!!r.data.group, r.data.parent || null, r.data.name])));
+  const old = !tags.some((r) => /^k\d+$/.test(r.id)); // まだ以前の構成。収入のカテゴリだけを足す
+  const spot = (r) => JSON.stringify([!!r.data.group, r.data.parent || null, r.data.name, r.data.type === 'earn']), taken = new Set(tags.map(spot));
+  return template.filter((r) => (!old || /^n\d/.test(r.id)) && !recs.has(r.id) && !taken.has(spot(r)));
 }
 // ---------- Claudeで過去の記録を整理する ----------
 // 送るのは「お店・品目・今のカテゴリ」だけ。金額・日付・メモは入れない。同じ組み合わせは1行にまとめる。
