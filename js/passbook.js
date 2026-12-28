@@ -14,10 +14,10 @@ function cells(text) {
   if (cell || row.length) { row.push(cell); rows.push(row); }
   return rows;
 }
-// 入金の行だけを返す。IDは日付・入金・残高から決め、同じ通帳を何度読んでも同じ記録になるようにする
+// 入金の行だけを返す。分類の道具で「収入の種類」「支払元」を足したCSVなら、その文字も返す。IDは日付・入金・残高から決め、同じ通帳を何度読んでも同じ記録になるようにする
 export function parseBank(text, from = '0000-00-00') {
   const [head, ...body] = cells(text.replace(/^\uFEFF/, '')), at = (name) => (head || []).findIndex((c) => c.trim() === name);
-  const col = { date: at('日付'), desc: at('摘要'), in: at('入金'), bal: at('残高'), check: at('検算') };
+  const col = { date: at('日付'), desc: at('摘要'), in: at('入金'), bal: at('残高'), check: at('検算'), type: at('収入の種類'), payer: at('支払元') };
   if (col.date < 0 || col.in < 0) throw new Error('通帳のCSVではありません。「通帳を読み取る」で書き出したファイルを選んでください');
   const int = (v) => { const n = Number(String(v ?? '').normalize('NFKC').replace(/[,¥円\s]/g, '')); return String(v ?? '').trim() && Number.isSafeInteger(n) ? n : null; };
   const rows = [], bad = [], seen = new Map(); let early = 0;
@@ -27,7 +27,7 @@ export function parseBank(text, from = '0000-00-00') {
     if (!isDate(date) || amount === null || amount <= 0) { if (amount !== 0) bad.push(r.join(' ').trim()); continue; }
     if (date < from) { early++; continue; }
     const key = `${date}-${amount}-${int(r[col.bal]) ?? 'x'}`, n = seen.get(key) || 0; seen.set(key, n + 1);
-    rows.push({ id: `bank-${key}${n ? `-${n}` : ''}`, date, amount, desc: (r[col.desc] || '').trim(), check: (r[col.check] || '').trim() === '要確認' });
+    rows.push({ id: `bank-${key}${n ? `-${n}` : ''}`, date, amount, desc: (r[col.desc] || '').trim(), check: (r[col.check] || '').trim() === '要確認', ...(col.type >= 0 && { type: (r[col.type] || '').trim(), payer: (r[col.payer] || '').trim() }) });
   }
   return { rows, bad, early };
 }

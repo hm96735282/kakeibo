@@ -5,7 +5,8 @@
 //   asset:  借金   { type: 'debt', name, lender, amount: これから払う合計, monthly, day, payFrom, opening }
 //           預けた { type: 'deposit', form, name, amount, due, opening }
 //           株式   { type: 'stock', name, acct: 'nisa' | 'tokutei', opening: { cost, book } | なし }
-//   move:   返した { type: 'repay', assetId, amount, left: 返したあとの残り（指定したときだけ） }
+//   move:   同じ借金に借り足した { type: 'more', assetId, amount }
+//           返した { type: 'repay', assetId, amount, left: 返したあとの残り（指定したときだけ） }
 //           戻った { type: 'back', assetId, amount, part }     買った { type: 'buy', assetId, amount }
 //           売った { type: 'sell', assetId, amount, tax, held, sold }（held と sold は一部だけのとき）
 //           時価   { type: 'value', assetId, amount, rate }    合わせた { type: 'set', amount: 実際の額 }（以前の画面で入れたものだけ。口座の残高は入力しない）
@@ -37,6 +38,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, 
     ...assets.filter((a) => a.type !== 'stock' || a.opening).map((a) => ({ kind: 'open', date: a.date, at: a.createdAt, r: a })),
     ...moves.map((m) => ({ kind: m.type, date: m.date, at: m.createdAt, r: m })),
   ].filter((e) => e.date <= until && byTime(e, from) >= 0).sort(byTime);
+  const it0 = (id) => s.items.get(id);
   const stock = (id) => { if (!s.items.has(id)) s.items.set(id, { id, type: 'stock', cost: 0, book: 0 }); return s.items.get(id); };
   for (const { kind, date, r } of events) {
     // cash: 預金・現金の増減, inc・exp: 収入と支出, adv: 立替中の増減, gain: 損益, adj: 合わせた分, open: あとから登録した分
@@ -48,7 +50,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, 
     else if (kind === 'open') {
       if (r.type === 'stock') { Object.assign(stock(r.id), { cost: r.opening.cost, book: r.opening.book }); e.open = r.opening.book; }
       else {
-        s.items.set(r.id, { id: r.id, type: r.type, left: r.amount });
+        s.items.set(r.id, { id: r.id, type: r.type, left: r.amount + (it0(r.id)?.left || 0) }); // 先の日付の借り足しがあれば合わせる
         const sign = r.type === 'debt' ? 1 : -1;
         if (r.opening) e.open = -sign * r.amount; else e.cash = sign * r.amount;
       }
@@ -58,6 +60,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, 
       const off = Math.min(r.amount, it.left); it.left -= off;
       if (kind === 'pay') { e.cash = -r.amount; e.gain = off - r.amount; } else e.gain = off; // 元の支出をあとで減らして、払いすぎになった分は損失
     } else if (!a) continue; // 消した資産の動き
+    else if (kind === 'more') { if (it) it.left += r.amount; else s.items.set(a.id, { id: a.id, type: 'debt', left: r.amount }); e.cash = r.amount; }
     else if (kind === 'repay') {
       if (!it) continue;
       const paid = Math.min(r.amount, it.left), left = r.left ?? it.left - paid;
@@ -103,6 +106,7 @@ export function statement(log, start, end) {
     if (kind === 'income') s.incomes.push(r);
     else if (kind === 'tx') { if (r.refund) move('lent', e.cash); else s.expenses.push(r); }
     else if (kind === 'open' && r.type === 'debt') { if (e.cash) s.loans.push(r); }
+    else if (kind === 'more') s.loans.push(r);
     else if (kind === 'repay') { if (e.cash) s.repaid.push({ ...r, amount: -e.cash }); }
     else if (kind === 'pay') s.paid.push({ ...r, amount: -e.cash });
     else {
