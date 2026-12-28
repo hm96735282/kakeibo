@@ -185,7 +185,8 @@ const views = {
   },
   analysis() {
     if (ui.an === (isIn() ? 'mark' : 'about')) ui.an = 'cat';
-    const tabs = h`<div class="seg" role="group" aria-label="支出か収入か">${[['out', '支出'], ['in', '収入']].map(([v, l]) => h`<button data-a="side" data-v="${v}" aria-pressed="${String((ui.side || 'out') === v)}">${l}</button>`)}</div>${seg('an', ui.an, [['cat', 'カテゴリ'], ['trend', '推移'], ['year', '年間表'], ['by', isIn() ? '支払元' : 'お店'], isIn() ? ['about', '名目'] : ['mark', 'タグ']])}`;
+    const tabs = h`<div class="seg" role="group" aria-label="分析するもの">${[['out', '支出'], ['in', '収入'], ['pl', '収支'], ['asset', '資産']].map(([v, l]) => h`<button data-a="side" data-v="${v}" aria-pressed="${String((ui.side || 'out') === v)}">${l}</button>`)}</div>${W.trends[ui.side] ? '' : seg('an', ui.an, [['cat', 'カテゴリ'], ['trend', '推移'], ['year', '年間表'], ['by', isIn() ? '支払元' : 'お店'], isIn() ? ['about', '名目'] : ['mark', 'タグ']])}`;
+    if (W.trends[ui.side]) return h`${head('分析')}${plTabs('analysis')}${ui.side === 'pl' ? viewSeg() : ''}${tabs}${W.trends[ui.side]()}`;
     return h`${head('分析')}${plTabs('analysis')}${viewSeg()}${tabs}${isIn() ? h`<div class="filters two in">${incFilters('anPayer', 'anAbout')}</div>` : ''}${analysis[ui.an]()}`;
   },
   recurring() {
