@@ -278,3 +278,8 @@ div.sumline{display:flex;align-items:center;justify-content:space-between;gap:12
 .sum{margin:0 4px 12px}.sum p:first-child{display:flex;flex-wrap:wrap;gap:2px 16px}.sum .sub{margin-top:2px}
 .nb{white-space:nowrap;margin-right:8px}
 .vacct{margin:18px 0 2px;font-size:.95rem}.vh{display:flex;flex-direction:column;gap:1px;padding:12px 0 6px}.vh small{color:var(--ink2)}.seg.sm{margin-bottom:4px}.seg.sm button{font-size:.76rem;min-height:32px;padding:5px 4px}
+
+/* 出張の記録を1件ずつ確かめる */
+.trip-amt{font-size:2.2rem;font-weight:700;margin:6px 0 10px}
+.trip{margin:0}.tr{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.tr dt{flex:none;width:76px;color:var(--ink2);font-size:.88rem}.tr dd{margin:0;flex:1;min-width:0;white-space:pre-line;overflow-wrap:anywhere}
+.sh-foot.wrap{flex-wrap:wrap}.sh-foot.wrap .btn{flex:1 1 40%}

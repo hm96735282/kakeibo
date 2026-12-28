@@ -199,13 +199,13 @@ async function change(raw) {
 // 記録に直接付けた集計タグは残し、カテゴリから付く分は新しいカテゴリに従う。
 // 記録ごとに移し先を選んだものだけは、記録のタグを付け替える。picks: 記録のID → [大, 中, 小カテゴリ]
 const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map(([id, path]) => { const { data } = recs.get(id); return { id, kind: recs.get(id).kind, data: { ...data, tags: [...path.filter(Boolean), ...view().marksOf(data.tags).own] } }; });
-// これまでの出張の記録に「立替払い」を付ける、1度だけの操作。済んだ印も一緒に書くので、受け渡したあとの端末でも繰り返さない
-// 参加費は、あとから対象に加えたので、別の印で覚える
+// これまでの出張の記録を、立替払いにするか実支出のままにするか、1件ずつ本人が決める。
+// 決めた印は記録ごとに別に持つ。受け渡した端末でも繰り返さず、あとで区分を直しても聞き直さない。
+// once は、以前の「まとめて変える」操作を済ませた印。参加費は、あとから対象に加えた
 const TRIPS = [{ once: 'setting-refundOnce', ids: ['k10-1', 'k10-2'], before: Date.parse('2026-12-28T06:00:00+09:00') }, { once: 'setting-refundFee', ids: ['k10-3'], before: Date.parse('2026-12-28T16:45:00+09:00') }];
-const tripsLeft = () => TRIPS.filter((x) => !live(x.once));
-export const refundTargets = () => { const left = tripsLeft(); return left.length ? txs().filter((t) => !t.refund && left.some((x) => x.ids.includes(t.genreId) && (t.createdAt || 0) < x.before)) : []; };
-export const refundNames = () => [...new Set(refundTargets().map((t) => t.genreId))].sort().map((id) => node(id)?.name).join('と');
-export const markRefunds = (ids) => change([...ids.filter(live).map((id) => ({ id, kind: 'tx', data: { ...recs.get(id).data, refund: 'wait' } })), ...tripsLeft().map((x) => ({ id: x.once, kind: 'setting', data: { value: true } }))]);
+const tripMark = (id) => `setting-trip-${id}`;
+export const tripTargets = () => memo('trips', () => { const left = TRIPS.filter((x) => !live(x.once)); return left.length ? txs().filter((t) => !t.refund && !t.due && left.some((x) => x.ids.includes(t.genreId) && (t.createdAt || 0) < x.before) && !live(tripMark(t.id))) : []; });
+export const decideTrip = (id, lent) => change([...(lent ? [{ id, kind: 'tx', data: { ...recs.get(id).data, refund: 'wait' } }] : []), { id: tripMark(id), kind: 'setting', data: { value: lent ? 'lent' : 'real' } }]);
 // これまでのガソリン（k08-7）の記録を、小カテゴリの「車」と「バイク」に分ける。決められない記録が残っている間は続けられる
 const FUEL = 'setting-fuelOnce', fuelDone = { id: FUEL, kind: 'setting', data: { value: true } };
 const named = (list, name) => list.find((x) => x.name === name);

@@ -124,15 +124,14 @@ function latest(end) {
 const byDay = (list) => { const days = new Map(); for (const t of list) { if (!days.has(t.date)) days.set(t.date, []); days.get(t.date).push(t); } return [...days]; };
 const txGroups = (list) => byDay(list).map(([d, ts]) => h`<div class="day"><span>${fulldate(d)}</span><span class="sub num">${inOut(ts)}</span></div><div class="card"><div class="rows">${ts.map((t) => anyRow(t))}</div></div>`);
 
-// これまでの出張の記録に「立替払い」を付ける、1度だけの案内。済んだら出さない
-let refundDone = null, fuelDone = null;
+let fuelDone = null;
 const notice = (ic, title, text, buttons) => h`<div class="row notice"><span class="ico plain">${ic}</span><span class="mid"><span class="t">${title}</span>${text && h`<span class="s">${text}</span>`}</span><span class="acts">${buttons}</span></div>`;
 const nbtn = (label, a, cls = '', attrs = '') => h`<button class="btn sm ${cls}" data-a="${a}" ${attrs}>${label}</button>`;
 const UNDO_NOTE = '「元に戻す」は、この画面を開いている間だけ使えます。1件ずつなら、記録の編集画面でいつでも変えられます。';
-function refundNotice() {
-  if (refundDone) return notice('💼', `出張の記録${refundDone.count}件を「立替払い」にしました`, UNDO_NOTE, h`${nbtn('元に戻す', 'refund-undo')}${nbtn('閉じる', 'refund-ok', 'pri')}`);
-  const n = S.refundTargets().length;
-  return n ? notice('💼', 'これまでの出張の記録を「立替払い」にする', `「出張」の${S.refundNames()}で、いまは実支出になっている${n.toLocaleString()}件が対象です。`, h`${nbtn('このままにする', 'refund-leave')}${nbtn('確認する', 'refund-all', 'pri')}`) : '';
+// これまでの出張の記録を1件ずつ確かめる案内。すべて決めたら出さない
+function tripNotice() {
+  const n = S.tripTargets().length;
+  return n ? notice('💼', `出張の記録を1件ずつ確かめる（残り${n.toLocaleString()}件）`, '「立替払い」にするか「実支出」のままにするかを選びます。途中でやめても、続きから始められます。', nbtn('確かめる', 'trip', 'pri')) : '';
 }
 // これまでのガソリンの記録を、集計タグを見て小カテゴリの「車」と「バイク」に分ける。決められない記録は1件ずつ選ぶ
 function fuelNotice() {
@@ -157,7 +156,7 @@ function notices() {
     exportDue() && notice('📤', `${FREQ[S.freq()]}の書き出しの時期です`, EXPORT_NOTE, nbtn('書き出す', 'send', 'pri')),
     ...monthly, ...W.notices(notice, nbtn),
     S.isOldSet() && notice('🏷️', 'カテゴリが以前の構成です', `${other}が新しい構成になっていれば、${other}の家計簿で作ったファイルを読み込むと、この${S.isMac ? 'Mac' : 'iPhone'}もカテゴリと記録がそろいます。`, nbtn('読み込む画面へ', 'go', 'pri', h`data-v="transfer"`)),
-    refundNotice(), fuelNotice(),
+    tripNotice(), fuelNotice(),
   ].filter(Boolean);
   return h`<section id="notices" class="card ${list.length ? 'due' : 'calm'}"><header><h2>お知らせ${list.length ? h`<b class="count num">${list.length}</b>` : ''}</h2>${monthly.length ? h`<a href="#/recurring">毎月の項目を編集</a>` : ''}</header>${list.length ? h`<div class="rows">${list}</div>` : h`<p class="sub">今はありません。</p>`}</section>`;
 }
@@ -530,6 +529,7 @@ function changeRow({ id, kind, how, now, was }) {
   const lines = facts(now).map(([k, v], i) => (old.length && (old[i][1] || '') !== (v || '') ? h`<span class="diff"><b>${k}</b> <del>${old[i][1] || 'なし'}</del> → <ins>${v || 'なし'}</ins></span>` : '')).filter(Boolean);
   if (kind === 'tag' && old.length && L.colorOf(id, was.color) !== L.colorOf(id, now.color)) lines.push(h`<span class="diff"><b>色</b> <i class="sw" style="--c:var(--c${L.colorOf(id, was.color)})"></i> → <i class="sw" style="--c:var(--c${L.colorOf(id, now.color)})"></i></span>`);
   if (id === 'setting-refundOnce') return h`<div class="row"><span class="mid"><span class="t">出張の記録をまとめて「立替払い」にした印</span></span></div>`;
+  if (id.startsWith('setting-trip-')) { const t = S.txs().find((x) => x.id === id.slice(13)); return h`<div class="row"><span class="mid"><span class="t wrap">出張の記録を「${now.value === 'lent' ? '立替払い' : '実支出のまま'}」に決めた印</span>${t ? h`<span class="s">${t.date.replace(/-/g, '/')}　${catNames(t)}</span>` : ''}</span>${t ? h`<span class="amt num">${yen(t.amount)}</span>` : ''}</div>`; }
   if (id === 'setting-lentCash') return h`<div class="row"><span class="mid"><span class="t">立替払いの数え方: 現金収支に${now.value ? '含める' : '含めない'}</span></span></div>`;
   if (id === 'setting-refundFee') return h`<div class="row"><span class="mid"><span class="t">参加費の記録をまとめて「立替払い」にした印</span></span></div>`;
   if (id === 'setting-backKeep') return h`<div class="row"><span class="mid"><span class="t">以前の「立替の戻り」を残すことにした印</span></span></div>`;
@@ -629,6 +629,8 @@ function openShift(id, count) {
 const EMOJI = [...new Intl.Segmenter('ja').segment('🍚🍞🥬🍱☕🍰🍻🧻🧴🧹🐶👶🚃🚌🚗✈️⛽🅿️👕💄💇👟💊🏥📱💻🌐📮💡🚰🔥🏠🛋️🔧📚🎓✏️🎮🎬🎵🎨⚽🎁💐🙏🧾🏦💴💰💼🤝📥📦🏷️')].map((x) => x.segment);
 // 下の階層のカテゴリの一覧（名前の変更・並べ替え・追加）
 const kidRows = (f, level) => h`<h2 style="margin:18px 0 4px">${LEVEL[level]}</h2>${f.genres.map((g, i) => h`<div class="g-row"><input data-g="${i}" value="${g.name}" placeholder="名前" aria-label="${LEVEL[level]}の名前"><button class="mv" data-a="g-move" data-i="${i}" data-n="-1" aria-label="上へ" ${i === 0 && 'disabled'}>↑</button><button class="mv" data-a="g-move" data-i="${i}" data-n="1" aria-label="下へ" ${i === f.genres.length - 1 && 'disabled'}>↓</button><button class="btn sm" data-a="g-open" data-i="${i}">${level === 2 ? `編集${g.subs?.length ? `（小${g.subs.length}）` : ''}` : '移動・削除'}</button></div>`)}<button class="btn sm" style="margin-top:12px" data-a="g-add">${LEVEL[level]}を追加</button>`;
+// 次に確かめる出張の記録。「1つ前に戻す」の直後は、その記録に戻る
+const tripNow = (f) => { const left = S.tripTargets(); return left.find((t) => t.id === f.at) || left.find((t) => !f.skip.has(t.id)); };
 const sheets = {
   tx(f) {
     return shell(f.title || (f.id ? '記録を編集' : '入力'), h`${f.id || f.newId ? '' : W.kindSeg('tx')}${amountBox(f)}${field('日付', h`<input type="date" data-f="date" value="${f.date}" required>`)}${W.splitPick(f)}${common(f)}${taxBack(f)}
@@ -663,6 +665,19 @@ const sheets = {
     const row = (n, level, up) => { const on = f.cats.has(n.id), kids = n.kids.length > 0, open = f.open.has(n.id); return h`<div class="mk-row" style="--lv:${level}"><button class="row pick" data-a="mk-cat" data-id="${n.id}" role="checkbox" aria-checked="${String(on || up)}" ${up && 'disabled'}><span class="ck" aria-hidden="true"></span><span class="mid"><span class="t">${level ? '' : `${n.icon} `}${n.name}</span></span></button>${kids ? h`<button class="btn sm" data-a="mk-open" data-id="${n.id}" aria-expanded="${String(open)}">${open ? '閉じる' : '中を見る'}</button>` : ''}</div>${open ? n.kids.map((k) => row(k, level + 1, up || on)) : ''}`; };
     return shell(`${f.parent ? '個別のタグ' : '集計タグ'}を${f.id ? '編集' : '追加'}`, h`${field('名前', h`<input data-f="name" value="${f.name}" placeholder="${f.parent ? '例: 1号車、京都旅行' : '例: 税金'}" ${f.id ? '' : raw('autofocus')}>`)}${tops.length && !kids.length ? field('親のタグ', h`<select data-f="parent" data-redraw>${option('', 'なし', f.parent)}${tops.map((g) => option(g.id, `#${g.name}`, f.parent))}</select>`) : ''}${field('表示', h`<span style="display:flex;align-items:center;gap:10px"><input type="checkbox" data-f="hidden" ${f.hidden && 'checked'}>入力画面に出さない</span>`)}${f.parent ? h`<p class="sub" style="margin-top:10px">この個別のタグを付けた記録は、「#${groupName(f.parent)}」にも自動で数えます。削除すると、「#${groupName(f.parent)}」だけが付いた記録になります。</p>` : ''}${f.id && !f.parent ? h`<h2 style="margin:18px 0 4px">個別のタグ</h2><p class="sub">車1台ずつ、旅行1回ずつのように、「#${f.name}」の中を分けて集計できます。${kids.length ? `今は${kids.map((k) => k.name).join('・')}があります。` : ''}</p><button class="btn sm" style="margin-top:10px" data-a="mk-new" data-id="${f.id}">個別のタグを追加</button>` : ''}<h2 style="margin:18px 0 4px">付けるカテゴリ</h2><p class="sub">選んだカテゴリの下にある、これまでとこれからの記録すべてに付きます。選ばずに、記録1件ずつに付けることもできます。</p><div class="rows">${S.categories().map((c) => row(S.node(c.id), 0, false))}</div>`,
       f.id && h`<div class="sh-foot"><button class="btn danger" data-a="mk-del">削除</button><button class="btn pri" data-a="submit">保存</button></div>`);
+  },
+  // 出張の記録を1件ずつ見て、立替払いか実支出かを決める
+  trip(f) {
+    const left = S.tripTargets(), t = tripNow(f), back = f.done.length ? h`<button class="btn" data-a="trip-undo">1つ前に戻す</button>` : '';
+    f.shown = performance.now();
+    if (!t) return shell('出張の記録を確かめる', left.length ? h`<p style="margin:24px 0 8px"><b>「あとで決める」にした記録が${left.length.toLocaleString()}件あります。</b></p><p class="sub">今は実支出のまま変わっていません。閉じても、ホームのお知らせから続けられます。</p>` : h`<p style="margin:24px 0 8px"><b>すべて決めました。</b></p><p class="sub">あとから変えるときは、記録の編集画面で区分を選び直してください。</p>`,
+      h`<div class="sh-foot">${back}${left.length ? h`<button class="btn pri" data-a="trip-again">続けて決める</button>` : h`<button class="btn pri" data-a="close">閉じる</button>`}</div>`, '');
+    const marks = L.markLabels(S.groups())(t.marks), line = (k, v) => v && h`<div class="tr"><dt>${k}</dt><dd>${v}</dd></div>`;
+    return shell('出張の記録を確かめる', h`<p class="sub num" style="margin:10px 0 0">残り${left.length.toLocaleString()}件${f.count ? `（今回${f.count.toLocaleString()}件を決めました）` : ''}</p>
+      <p class="trip-amt num">${yen(t.amount)}</p>
+      <dl class="trip">${line('日付', `${t.date.slice(0, 4)}年${fulldate(t.date).replace(/^\d+年/, '')}`)}${line('カテゴリ', catNames(t))}${line('お店', t.place || 'なし')}${line('品目', t.item)}${line('メモ', t.memo || 'なし')}${line('集計タグ', marks.map((x) => `#${x}`).join(' '))}${line('集計', t.excluded ? '集計に含めない' : '')}</dl>
+      <p class="sub" style="margin-top:14px">会社などからあとで戻る支出は「立替払い」です。選ぶまでは、今のまま変わりません。</p>`,
+      h`<div class="sh-foot wrap"><button class="btn" data-a="trip-pick" data-v="real" data-id="${t.id}">実支出のまま</button><button class="btn pri" data-a="trip-pick" data-v="lent" data-id="${t.id}">立替払いにする</button>${back}<button class="btn" data-a="trip-pick" data-v="later" data-id="${t.id}">あとで決める</button></div>`, '');
   },
   fuel(f) {
     const n = f.car.length + f.bike.length + f.picks.size, line = (name, list) => h`<div class="row"><span class="mid"><span class="t">ガソリン › ${name}</span></span><span class="amt num">${yen(list.reduce((s, t) => s + t.amount, 0))}<small>${list.length.toLocaleString()}件</small></span></div>`;
@@ -828,22 +843,32 @@ const actions = {
     if (on && !form.item) form.item = '還付'; else if (!on && form.item === '還付') form.item = '';
     drawSheet();
   },
-  'refund-all': () => {
-    const list = S.refundTargets(), by = L.groupSum(list.map((t) => ({ ...t, excluded: false })), (t) => t.genreId);
-    confirmSheet(`${list.length.toLocaleString()}件を「立替払い」にしますか？`, h`<p>${list.at(-1).date.replace(/-/g, '/')}〜${list[0].date.replace(/-/g, '/')}の、いまは実支出になっている記録です。立替払いにすると、実支出の合計や分析から外れます。金額や日付は変わりません。</p><div class="rows" style="margin:12px 0">${by.map((g) => h`<div class="row"><span class="mid"><span class="t">出張 › ${S.node(g.key).name}</span></span><span class="amt num">${yen(g.sum)}<small>${g.count.toLocaleString()}件</small></span></div>`)}</div><p class="sub">この操作は1度だけです。もう一方の端末には、ファイルの受け渡しで反映されます。</p>`, '変更する', async () => {
-      const undo = await S.markRefunds(list.map((t) => t.id)); refundDone = { count: list.length.toLocaleString(), undo }; render(true);
-    });
+  trip: () => { openSheet({ kind: 'trip', skip: new Set(), done: [], count: 0 }); },
+  // 決める・あとにする・戻す。続けて押したときに次の記録まで決めてしまわないよう、表示してすぐの操作は受け付けない
+  'trip-pick': async (d) => {
+    const f = form, t = tripNow(f); if (f.busy || !t || t.id !== d.id || performance.now() - f.shown < 250) return;
+    f.busy = true;
+    try {
+      if (d.v === 'later') { f.skip.add(t.id); f.done.push({ id: t.id }); }
+      else { const undo = await S.decideTrip(t.id, d.v === 'lent'); f.count++; f.done.push({ id: t.id, undo }); }
+      f.at = null;
+    } finally { f.busy = false; }
+    render(true); if (form === f) { drawSheet(); $('.sh-body', sheet).scrollTop = 0; }
   },
+  'trip-undo': async () => {
+    const f = form, last = f.done.at(-1); if (f.busy || !last) return;
+    f.busy = true;
+    try { if (last.undo) { await last.undo(); f.count--; } f.done.pop(); f.skip.delete(last.id); f.at = last.id; } finally { f.busy = false; }
+    render(true); if (form === f) { drawSheet(); $('.sh-body', sheet).scrollTop = 0; }
+  },
+  'trip-again': () => { form.skip.clear(); drawSheet(); },
   'lent-cash': async (d) => { await S.setSetting('lentCash', !!d.v); render(true); },
-  'refund-leave': async () => { const undo = await S.markRefunds([]); render(true); toast('出張の記録をこのままにしました', { label: '元に戻す', fn: async () => { await undo(); render(true); } }); },
-  'refund-undo': async () => { const { undo } = refundDone; refundDone = null; await undo(); render(true); toast('元に戻しました'); },
   fuel: () => openSheet({ kind: 'fuel', ...S.fuelTargets(), picks: new Map(), max: 100 }),
   'fuel-pick': (d) => { form.picks.get(d.id) === d.v ? form.picks.delete(d.id) : form.picks.set(d.id, d.v); drawSheet(); },
   'fuel-more': () => { form.max += 200; drawSheet(); },
   'fuel-leave': async () => { const undo = await S.leaveFuel(); render(true); toast('ガソリンの記録をこのままにしました', { label: '元に戻す', fn: async () => { await undo(); render(true); } }); },
   'fuel-undo': async () => { const { undo } = fuelDone; fuelDone = null; await undo(); render(true); toast('元に戻しました'); },
   'fuel-ok': () => { fuelDone = null; render(true); },
-  'refund-ok': () => { refundDone = null; render(true); },
   when: (d) => openSheet({ kind: 'when', mode: d.v, year: Number(ui.period.slice(0, 4)) }),
   'when-year': (d) => { form.year = Number(d.v); drawSheet(); },
   'when-go': (d) => {
