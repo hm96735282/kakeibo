@@ -8,18 +8,16 @@
 //   move:   返した { type: 'repay', assetId, amount, left: 返したあとの残り（指定したときだけ） }
 //           戻った { type: 'back', assetId, amount, part }     買った { type: 'buy', assetId, amount }
 //           売った { type: 'sell', assetId, amount, tax, held, sold }（held と sold は一部だけのとき）
-//           時価   { type: 'value', assetId, amount, rate }    合わせた { type: 'set', amount: 実際の額 }
+//           時価   { type: 'value', assetId, amount, rate }    合わせた { type: 'set', amount: 実際の額 }（以前の画面で入れたものだけ。口座の残高は入力しない）
 // start: { date, at, cash, advance }  使い始めた日と、そのときの「預金・現金」と、会社から戻っていない立替
+// flow: true は「出入りだけ」（実質の収入・支出ではない）の印。借りた・返したは、印がなくても出入りだけ
 // opening の付いた資産・借金は、前からあったもの。登録しても、預金・現金は動かない
 import { addMonths, dueDates, periodRange } from './lib.js';
 
 export const RATE = 20.315; // 上場株式などの利益と配当にかかる税率（%）。所得税など15.315%と住民税5%
-const NATIONAL = 15.315, LOCAL = 5;
 const floor = (n) => Math.floor(n + 1e-6);
 // 年末の時価から引く、見込みの税金。もうけがないときと、NISAは0
 export const taxOn = (acct, gain, rate = RATE) => (acct === 'nisa' ? 0 : floor((Math.max(0, gain) * rate) / 100));
-// 配当から引かれる税金。国の税金と住民税は、それぞれ1円未満を切り捨てる
-export const dividendTax = (acct, gross, rate = RATE) => (acct === 'nisa' ? 0 : rate === RATE ? floor((gross * NATIONAL) / 100) + floor((gross * LOCAL) / 100) : floor((gross * rate) / 100));
 
 // 日付の順。同じ日は、記録を作った順
 const byTime = (a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.at || 0) - (b.at || 0));
@@ -85,6 +83,30 @@ export function sums(log, start, end) {
   return t;
 }
 
+// 期間の収支を、2つの基準で出すための内訳。
+//   cash: 預金・現金の増減 = 実質の収支 + 印の付いた分 + 借入 − 返済 + ほかの出し入れ（others）
+//   net:  純資産の増減     = 実質の収支 + 印の付いた分 + 損益 + 合わせた分 + 前からある分の登録
+export function statement(log, start, end) {
+  const s = { incomes: [], expenses: [], loans: [], repaid: [], others: new Map(), gains: [], ...sums(log, start, end) };
+  for (const e of log) {
+    if (e.date < start || e.date > end) continue;
+    const { kind, r } = e, move = (k, v) => v && s.others.set(k, (s.others.get(k) || 0) + v);
+    if (e.gain) s.gains.push(e);
+    if (kind === 'income') s.incomes.push(r);
+    else if (kind === 'tx') { if (r.refund) move('lent', e.cash); else s.expenses.push(r); }
+    else if (kind === 'open' && r.type === 'debt') { if (e.cash) s.loans.push(r); }
+    else if (kind === 'repay') { if (e.cash) s.repaid.push({ ...r, amount: -e.cash }); }
+    else {
+      if (e.interest) s.incomes.push({ type: 'interest', amount: e.interest, date: e.date });
+      move(kind === 'open' ? r.type : kind, e.cash - (e.interest || 0));
+    }
+  }
+  const of = (l, flow) => l.reduce((n, t) => (!!t.flow === flow ? n + t.amount : n), 0);
+  s.real = of(s.incomes, false) - of(s.expenses, false); s.marked = of(s.incomes, true) - of(s.expenses, true);
+  s.net = s.inc - s.exp + s.gain + s.adj + s.open;
+  return s;
+}
+
 // 毎月の返済のうち、まだ記録していない分。IDは借金と日付から決め、どちらの端末で作っても1つになる
 export function duePayments(data, exists, until) {
   const out = []; data = { ...data, txs: [], incomes: [] }; // 残りの計算に、支出と収入は要らない
@@ -100,10 +122,13 @@ export function duePayments(data, exists, until) {
   }
   return out;
 }
+const dayIn = (a, ym) => { const { end } = periodRange(ym), d = `${ym}-${String(a.day).padStart(2, '0')}`; return d > end ? end : d; };
+// 毎月の返済を自動で記録する借金の、その月の分のID。duePayments と同じ形
+export const payId = (a, ym) => (a.monthly ? `pay-${a.id}-${dayIn(a, ym)}` : null);
 // 次の返済日。返し終わる年月も、毎月の額のまま返したときの見込みで出す
 export function nextPayment(a, left, today) {
   if (!a.monthly || left <= 0) return null;
-  let ym = today.slice(0, 7); const at = (m) => { const end = periodRange(m).end; const d = `${m}-${String(a.day).padStart(2, '0')}`; return d > end ? end : d; };
+  let ym = today.slice(0, 7); const at = (m) => dayIn(a, m);
   while (at(ym) <= today || at(ym) < (a.payFrom || '')) ym = addMonths(ym, 1);
   const times = Math.ceil(left / a.monthly);
   return { date: at(ym), amount: Math.min(a.monthly, left), times, last: addMonths(ym, times - 1) };
