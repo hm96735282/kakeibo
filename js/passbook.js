@@ -18,20 +18,22 @@ function cells(text) {
 // 区分が「実収入」ならカテゴリの名前、ほかの区分ならその名前を type に入れるので、どちらの形も同じように扱える。IDは日付・入金・残高から決め、同じ通帳を何度読んでも同じ記録になるようにする
 export function parseBank(text, from = '0000-00-00') {
   const [head, ...body] = cells(text.replace(/^\uFEFF/, '')), at = (name) => (head || []).findIndex((c) => c.trim() === name);
-  const col = { date: at('日付'), desc: at('摘要'), in: at('入金'), bal: at('残高'), check: at('検算'), type: at('収入の種類'), payer: at('支払元'), split: at('区分'), cat: at('カテゴリ') };
+  const col = { date: at('日付'), desc: at('摘要'), in: at('入金'), bal: at('残高'), check: at('検算'), type: at('収入の種類'), payer: at('支払元'), split: at('区分'), cat: at('カテゴリ'), pick: at('抽出') };
   const cellOf = (r, c) => (c < 0 ? '' : (r[c] || '').trim()), typeOf = (r) => (col.split < 0 ? cellOf(r, col.type) : ['', '実収入'].includes(cellOf(r, col.split)) ? cellOf(r, col.cat) : cellOf(r, col.split));
   if (col.date < 0 || col.in < 0) throw new Error('通帳のCSVではありません。「通帳を読み取る」で書き出したファイルを選んでください');
   const int = (v) => { const n = Number(String(v ?? '').normalize('NFKC').replace(/[,¥円\s]/g, '')); return String(v ?? '').trim() && Number.isSafeInteger(n) ? n : null; };
-  const rows = [], bad = [], seen = new Map(); let early = 0;
+  const rows = [], bad = [], seen = new Map(), later = []; let early = 0;
   for (const r of body) {
     if (!r.some((c) => c.trim())) continue;
     const amount = int(r[col.in]), date = (r[col.date] || '').trim().replace(/\//g, '-'); if (!amount && !(r[col.in] || '').trim()) continue;
     if (!isDate(date) || amount === null || amount <= 0) { if (amount !== 0) bad.push(r.join(' ').trim()); continue; }
     if (date < from) { early++; continue; }
     const key = `${date}-${amount}-${int(r[col.bal]) ?? 'x'}`, n = seen.get(key) || 0; seen.set(key, n + 1);
+    // 「抽出」の列があるCSVは、抽出済みの行だけを取り込む。ほかの行は件数だけを知らせる
+    if (col.pick >= 0 && cellOf(r, col.pick) !== '抽出済み') { later.push(`bank-${key}${n ? `-${n}` : ''}`); continue; }
     rows.push({ id: `bank-${key}${n ? `-${n}` : ''}`, date, amount, desc: (r[col.desc] || '').trim(), check: (r[col.check] || '').trim() === '要確認', ...((col.type >= 0 || col.split >= 0) && { type: typeOf(r), payer: cellOf(r, col.payer) }) });
   }
-  return { rows, bad, early };
+  return { rows, bad, early, later };
 }
 // 給与・賞与ごとに、その月の税金や社会保険料の支出を1度だけ割り当てる。同じ日の給与、同じ月の給与、賞与の順
 export function assign(pays, taxes) {
