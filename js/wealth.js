@@ -14,6 +14,8 @@ const sum = (a) => a.reduce((x, y) => x + y, 0);
 const INCOMES = [['salary', '💼', '給与'], ['bonus', '🎁', '賞与'], ['dividend', '📈', '配当・分配金'], ['interest', '🏦', '利息'], ['benefit', '📮', '給付']];
 // 給与から引かれるもの。支出のカテゴリ（税金・社会保険料の小カテゴリ）に記録する
 const DEDUCT = [['k16-1-1', '所得税'], ['k16-1-2', '住民税'], ['k16-2-4', '健康保険料'], ['k16-2-5', '介護保険料'], ['k16-2-6', '子ども・子育て支援金'], ['k16-2-2', '厚生年金保険料'], ['k16-2-7', '雇用保険料']];
+// 源泉徴収票のように、社会保険料が合計しか分からないとき
+const SOCIAL = ['k16-2', '社会保険料（合計）'], ALL = [...DEDUCT, SOCIAL];
 const YEAR_END = '年末調整の還付';
 const isPay = (type) => type === 'salary' || type === 'bonus';
 const TAX = 'k16-1';
@@ -24,6 +26,7 @@ const MOVES = [['borrow', '借りた'], ['repay', '返した'], ['lend', '預け
 export function wealth(x) {
   const { ui, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, netButton, spanNav, periodNav, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, plTabs } = x;
   const form = () => x.form();
+  const payers = () => [...new Set([...S.incomes()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((t) => t.payer).filter(Boolean))].slice(0, 30);
   const types = () => [...INCOMES, ...S.sources().map((t) => [t.id, t.icon, t.name])];
   const incType = (k) => { const t = types().find((v) => v[0] === k); return t ? { icon: t[1], name: t[2] } : { icon: '💰', name: 'そのほか' }; };
   const rate = () => S.setting('rate', M.RATE);
@@ -38,6 +41,7 @@ export function wealth(x) {
   const inc = (r) => [...S.incomes().filter((t) => t.date >= r.start && t.date <= r.end),
     ...S.money(FAR).log.filter((e) => e.interest && e.date >= r.start && e.date <= r.end).map((e) => ({ type: 'interest', amount: e.interest, date: e.date }))];
   const gains = (r) => S.money(FAR).log.filter((e) => e.gain && e.date >= r.start && e.date <= r.end);
+  const payersOf = (list, type) => { const by = L.groupSum(list.filter((t) => t.type === type && t.payer), (t) => t.payer); return by.length ? h`<span class="s wrap">${by.slice(0, 4).map((g) => (by.length > 1 ? `${g.key} ${yen(g.sum)}` : g.key)).join('、')}${by.length > 4 ? 'など' : ''}</span>` : ''; };
   // 収支に入れる支出。会社から戻る立替（払い戻しあり）は入れない
   const own = (r) => L.inRange(S.txs(), r).filter((t) => !t.refund);
   const lent = (r) => L.inRange(S.txs(), r).filter((t) => t.refund && !t.excluded);
@@ -58,7 +62,7 @@ export function wealth(x) {
       const by = L.groupSum(p.list, (t) => t.type), cats = L.groupSum(own(r), (t) => t.categoryId), pos = L.positiveSum(cats);
       const ms = (yearly ? L.yearMonths(ui.year, firstMonth()) : Array.from({ length: 12 }, (_, i) => L.addMonths(ui.period, i - 11))).map((ym) => { const q = result(L.periodRange(ym)); return { label: `${Number(ym.slice(5))}月`, a: q.income, b: q.expense, tip: `${mlabel(ym)}\n収入 ${yen(q.income)}\n支出 ${yen(q.expense)}${q.has ? `\n収支 ${signed(q.income - q.expense)}` : '\n収入の記録なし'}${q.gains.length ? `\n株式などの損益 ${signed(q.gain)}` : ''}` }; });
       return h`${head('収支')}${plTabs('pl')}${spanNav()}${hero(name, p, lentNote(r))}
-        <div class="grid2"><div><section class="card"><header><h2 class="in"><span class="k">収入</span></h2><b class="num">${yen(p.income)}</b></header>${by.length ? h`<div class="rows">${by.map((g) => h`<div class="row"><span class="ico plain">${incType(g.key).icon}</span><span class="mid"><span class="t">${incType(g.key).name}</span></span><span class="amt num">${yen(g.sum)}<small>${L.percent(g.sum, p.income).toFixed(1)}%</small></span></div>`)}</div>` : h`<p class="sub">この期間の収入の記録はありません。</p><button class="btn sm" style="margin-top:10px" data-a="kind" data-v="income">収入を入力</button>`}</section>
+        <div class="grid2"><div><section class="card"><header><h2 class="in"><span class="k">収入</span></h2><b class="num">${yen(p.income)}</b></header>${by.length ? h`<div class="rows">${by.map((g) => h`<div class="row"><span class="ico plain">${incType(g.key).icon}</span><span class="mid"><span class="t">${incType(g.key).name}</span>${payersOf(p.list, g.key)}</span><span class="amt num">${yen(g.sum)}<small>${L.percent(g.sum, p.income).toFixed(1)}%</small></span></div>`)}</div>` : h`<p class="sub">この期間の収入の記録はありません。</p><button class="btn sm" style="margin-top:10px" data-a="kind" data-v="income">収入を入力</button>`}</section>
         ${p.gains.length ? h`<section class="card"><header><h2>株式などの損益</h2><b class="num">${signed(p.gain)}</b></header><div class="rows">${p.gains.map((e) => line(gainName(e), signed(e.gain), gainWhy(e)))}</div><p class="sub" style="margin-top:10px">年末の時価は、見込みの税金を引いた額で計算しています。</p></section>` : ''}</div>
         <div><section class="card"><header><h2 class="out"><span class="k">支出</span></h2><b class="num">${yen(p.expense)}</b></header>${cats.length ? h`<div class="rows">${cats.map((g) => catBar(g, pos, 'pl-cat'))}</div>` : h`<p class="sub">この期間の支出はありません。</p>`}</section></div></div>
         <section class="card"><header><h2>月ごとの収入と支出</h2></header><div class="legend"><span class="k in">収入</span><span class="k out">支出</span></div>${pairs(ms)}</section>`;
@@ -115,7 +119,7 @@ export function wealth(x) {
   // excluded を付け、支出の合計には入らないようにする
   function entries() {
     const log = new Map(S.money(FAR).log.map((e) => [e.r.id, e])), out = [], g = (v, name = '損益') => (v ? `${name} ${signed(v)}` : '');
-    for (const t of S.incomes()) { const c = incType(t.type), a = t.stockId && asset(t.stockId); out.push({ ...t, entry: 'income', icon: c.icon, title: c.name, sub: [a && label(a), t.memo], value: `+${yen(t.amount)}`, act: 'income-edit' }); }
+    for (const t of S.incomes()) { const c = incType(t.type), a = t.stockId && asset(t.stockId); out.push({ ...t, entry: 'income', icon: c.icon, title: c.name, sub: [t.payer, a && label(a), t.memo], value: `+${yen(t.amount)}`, act: 'income-edit' }); }
     for (const a of S.assets()) {
       if (a.type === 'stock' && !a.opening) continue;
       const v = a.type === 'stock' ? a.opening.book : a.amount, name = a.opening ? { debt: '前からの借金', deposit: '前から預けていたお金', stock: '前から持っていた株' }[a.type] : { debt: '借りた', deposit: '預けた・貸した' }[a.type];
@@ -149,17 +153,37 @@ export function wealth(x) {
   const sellPart = (f) => { const b = before(f) || { cost: 0, book: 0 }, q = f.part === 'some' ? Math.min(1, n0(f.sold) / (n0(f.held) || 1)) : 1; return { cost: b.cost * q, book: Math.round(b.book * q), all: b }; };
   // 税金の欄は、手で直すまで自動で計算する
   function autoTax(f) {
-    if (f.taxSet) return;
+    if (f.taxSet || (f.kind === 'income' && f.base === 'net')) return;
     if (f.kind === 'income' && f.type === 'dividend') f.tax = M.dividendTax(asset(f.stockId)?.acct || 'tokutei', n0(f.amount), rate()).toLocaleString('ja-JP');
     else if (f.kind === 'mv' && f.mt === 'sell') f.tax = M.taxOn(asset(f.assetId)?.acct, n0(f.amount) - sellPart(f).cost, rate()).toLocaleString('ja-JP');
     else return;
     const el = document.querySelector('#sheet [data-f=tax]'); if (el) el.value = f.tax;
   }
+  // 給与・賞与・配当の、引かれた額の合計。links は、すでに支出にある天引きを結び付けたもの
+  const linked = (f) => (f.links || []).map((id) => S.txs().find((t) => t.id === id)).filter(Boolean);
+  const cutOf = (f) => (f.type === 'dividend' ? n0(f.tax) : sum(ALL.map(([k]) => n0(f[k]))) - n0(f.back) + sum(linked(f).map((t) => t.amount)));
+  // 総支給額と手取りは、最後に入力したほうを残し、もう一方を計算する
+  function balance(f) {
+    if (f.kind !== 'income' || !(isPay(f.type) || f.type === 'dividend')) return;
+    const from = f.base === 'net' ? 'net' : 'amount', to = from === 'net' ? 'amount' : 'net', v = num(f[from]);
+    f[to] = v === null ? '' : text(from === 'net' ? v + cutOf(f) : v - cutOf(f));
+    const el = document.querySelector(`#sheet [data-f=${to}]`); if (el) el.value = f[to];
+  }
+  // その月の「税金・社会保険料」の支出のうち、まだどの給与にも結び付いていないもの
+  function recorded(ym, id) {
+    const used = new Set(S.incomes().filter((t) => t.id !== id).flatMap((t) => t.links || []));
+    return S.txs().filter((t) => t.categoryId === 'k16' && t.date.startsWith(ym) && t.amount && !t.excluded && !t.incomeId && !used.has(t.id));
+  }
+  const leafName = (t) => S.node(t.subId || t.genreId || t.categoryId)?.name || '税金・社会保険料';
+  function linkList(f) {
+    if (!isPay(f.type) || !L.isDate(f.date)) return '';
+    const ids = new Set(f.links || []), near = recorded(f.date.slice(0, 7), f.id), list = [...linked(f).filter((t) => !near.some((n) => n.id === t.id)), ...near];
+    return list.length ? h`<h2 style="margin:18px 0 4px">すでに支出にある税金・社会保険料</h2><p class="sub">この給与から天引きされたものにチェックを付けます。支出は増やさず、総支給額にだけ足します。自分で納めた分には付けません。</p><div class="rows">${list.map((t) => h`<label class="row"><input type="checkbox" data-link="${t.id}" ${ids.has(t.id) && 'checked'}><span class="mid"><span class="t">${leafName(t)}</span><span class="s">${[md(t.date), t.place, t.item].filter(Boolean).join('・')}</span></span><span class="amt num">${yen(t.amount)}</span></label>`)}</div>` : '';
+  }
   // 入力に合わせて変わる、計算の結果
   function live(f) {
     if (f.kind === 'income') {
-      if (f.type === 'dividend') return total('手取り', yen(n0(f.amount) - n0(f.tax)), '預金・現金に増える額');
-      if (isPay(f.type)) return total('手取り', yen(n0(f.amount) - sum(DEDUCT.map(([k]) => n0(f[k]))) + n0(f.back)), '給与明細の振込額と見比べます');
+      if (f.type === 'dividend') return '';
       return '';
     }
     if (f.kind === 'fit') { const v = n0(f.bank) + n0(f.hand) - n0(f.card), d = v - now().cash; return h`${total('実際の額', yen(v), `記録では ${yen(now().cash)}`)}${num(f.bank) === null && num(f.hand) === null ? '' : h`<p class="sub" style="text-align:right">${d ? `差 ${signed(d)}` : '差はありません'}</p>`}`; }
@@ -191,9 +215,10 @@ export function wealth(x) {
     income(f) {
       const stocks = S.assets().filter((a) => a.type === 'stock'), pay = isPay(f.type);
       return shell(f.id ? '収入を編集' : '収入を入力', h`${f.id ? '' : kindSeg('income')}<div class="chips" role="group" aria-label="収入の種類">${[...types(), ...(types().some(([v]) => v === f.type) ? [] : [[f.type, '💰', 'そのほか']])].map(([v, ic, l]) => h`<button data-a="inc-type" data-v="${v}" aria-pressed="${String(v === f.type)}">${ic} ${l}</button>`)}<button data-a="source">＋ 種類を追加</button></div>
-        ${money(f, 'amount', f.type === 'dividend' ? '税引前の金額' : pay ? '総支給額' : '金額', f.type === 'dividend' ? '収入に入ります' : pay ? '税金や社会保険料が引かれる前の額' : '')}
+        ${money(f, 'amount', f.type === 'dividend' ? '税引前の金額' : pay ? '総支給額' : '金額', f.type === 'dividend' ? '収入に入ります' : pay ? '税金や社会保険料が引かれる前の額。手取りから計算もできます' : '')}
         ${f.type === 'dividend' ? h`${field('銘柄', h`<select data-f="stockId" data-redraw>${option('', '登録していない株など', f.stockId || '')}${stocks.map((a) => option(a.id, label(a), f.stockId || ''))}</select>`)}${money(f, 'tax', '引かれた税金', asset(f.stockId)?.acct === 'nisa' ? '国内の税金は0円です。外国株は、現地で引かれた税金を入れます' : '支出に入ります。税率から自動で計算し、実際の額に直せます')}` : ''}
-        ${pay ? h`${note(`引かれた税金や社会保険料は、支出の「税金・社会保険料」に1件ずつ記録します。${f.last ? `${ymd(f.last)}の額を入れてあるので、変わったところを直してください。` : '引かれていないものは空のままにします。'}`)}${DEDUCT.map(([k, l]) => money(f, k, l))}${money(f, 'back', YEAR_END, '任意。給与と一緒に戻った所得税。支出のマイナスにします')}` : ''}${out(f)}
+        ${pay ? h`${note(`引かれた税金や社会保険料は、支出の「税金・社会保険料」に1件ずつ記録します。${f.last ? `${ymd(f.last)}の額を入れてあるので、変わったところを直してください。` : '引かれていないものは空のままにします。'}`)}<div id="links">${linkList(f)}</div>${ALL.filter(([k]) => k !== SOCIAL[0] || f[k]).map(([k, l]) => money(f, k, l))}${money(f, 'back', YEAR_END, '任意。給与と一緒に戻った所得税。支出のマイナスにします')}` : ''}${pay || f.type === 'dividend' ? money(f, 'net', '手取り', '振り込まれた額。預金・現金に増える額') : ''}
+        ${field('支払元', h`<input data-f="payer" value="${f.payer || ''}" list="payers" placeholder="任意。例: 勤務先の名前" autocomplete="off"><datalist id="payers">${payers().map((v) => h`<option value="${v}">`)}</datalist>`)}
         ${dateField(f)}${field('メモ', memoInput(f.memo || ''))}${f.type === 'benefit' ? note('税金の還付は、「支出」の「税金・社会保険料」で「還付」を選んで記録します。') : ''}${f.type === 'interest' ? note('普通預金の利息など。定期預金の利息は、「資産・借金」の「戻ってきた」から自動で入ります。') : ''}`, foot(f, 'inc-del'));
     },
     // 収入の種類を足す・直す
@@ -242,14 +267,18 @@ export function wealth(x) {
   const dedId = (id, k) => `ded-${id}-${k}`;
   const submits = {
     async income(f) {
-      if (!okMoney(f.amount)) return false;
+      balance(f); if (!okMoney(f.amount)) return false;
       if (!L.isDate(f.date)) return stop('日付を入力してください');
       const id = f.id || S.uid(), createdAt = f.createdAt || Date.now(), pay = isPay(f.type), amount = num(f.amount);
-      const want = f.type === 'dividend' ? [[TAX, '配当の税金', f.tax]] : pay ? [...DEDUCT.map(([k, l]) => [k, l, f[k]]), ['back', YEAR_END, f.back]] : [];
+      const want = f.type === 'dividend' ? [[TAX, '配当の税金', f.tax]] : pay ? [...ALL.map(([k, l]) => [k, l, f[k]]), ['back', YEAR_END, f.back]] : [];
       for (const [, l, v] of want) if (v && (num(v) === null || num(v) < 0)) return stop(`${l}を読み取れません`);
-      if (pay && !f.id && DEDUCT.every(([k]) => !f[k])) return stop('引かれた税金や社会保険料を入力してください。何も引かれていないときは、どれかに0を入れます');
-      if (sum(want.map(([k, , v]) => (k === 'back' ? 0 : n0(v)))) > amount) return stop('引かれた額の合計が、金額より大きくなっています');
-      const old = new Map((f.id ? S.deductions(f.id) : []).map((t) => [t.id, t])), list = [{ id, kind: 'income', data: { type: f.type, amount, date: f.date, memo: (f.memo || '').trim(), createdAt, ...(f.type === 'dividend' && f.stockId && { stockId: f.stockId }) } }];
+      const links = pay ? linked(f).map((t) => t.id) : [];
+      if (pay && !f.id && !links.length && ALL.every(([k]) => !f[k])) return stop('引かれた税金や社会保険料を入力してください。何も引かれていないときは、どれかに0を入れます');
+      if (num(f.net) < 0) return stop('引かれた額の合計が、金額より大きくなっています');
+      // 同じ月に同じ種類の支出がもうあるときは、二重にならないか1度だけ確かめる
+      const twice = pay && !f.twiceOk ? recorded(f.date.slice(0, 7), f.id).filter((t) => !links.includes(t.id)).map((t) => t.subId || t.genreId).find((k) => n0(f[k]) && !S.record(dedId(id, k))) : null;
+      if (twice) { f.twiceOk = true; return stop(`この月には「${S.node(twice).name}」がもう支出にあります。天引きならチェックを付けて、欄は空にしてください。別のものなら、もう一度「保存」を押します`); }
+      const old = new Map((f.id ? S.deductions(f.id) : []).map((t) => [t.id, t])), list = [{ id, kind: 'income', data: { type: f.type, amount, date: f.date, memo: (f.memo || '').trim(), createdAt, ...((f.payer || '').trim() && { payer: f.payer.trim() }), ...(f.base === 'net' && (pay || f.type === 'dividend') && { net: num(f.net) }), ...(links.length && { links }), ...(f.type === 'dividend' && f.stockId && { stockId: f.stockId }) } }];
       for (const [k, item, v] of want) {
         const tid = dedId(id, k), was = S.record(tid);
         if (n0(v)) { old.delete(tid); list.push({ id: tid, kind: 'tx', data: { ...(was?.data || { type: 'payment', tags: S.pathOf(k === 'back' ? DEDUCT[0][0] : k), place: '', item, memo: '', excluded: false }), amount: k === 'back' ? -num(v) : num(v), date: f.date, incomeId: id, createdAt } }); }
@@ -338,13 +367,15 @@ export function wealth(x) {
   function fillPay(f) {
     if (f.id) return f;
     if (f.last) f.amount = '';
-    f.last = null; f.back = ''; for (const [k] of DEDUCT) f[k] = '';
-    const last = isPay(f.type) && S.incomes().filter((t) => t.type === f.type && S.deductions(t.id).length).sort((a, b) => b.createdAt - a.createdAt)[0];
-    if (!last) return f;
+    f.last = null; f.back = ''; f.links = []; f.base = 'gross'; f[SOCIAL[0]] = ''; for (const [k] of DEDUCT) f[k] = '';
+    // その月の税金などがもう支出にあるときは、二重にならないように入れない
+    const last = isPay(f.type) && !(L.isDate(f.date) && recorded(f.date.slice(0, 7)).length) && S.incomes().filter((t) => t.type === f.type && !t.id.startsWith('slip-') && S.deductions(t.id).length).sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (!last) { balance(f); return f; }
+    if (!f.payer) f.payer = last.payer || '';
     const by = new Map(S.deductions(last.id).map((t) => [t.id, t.amount]));
     for (const [k] of DEDUCT) f[k] = text(by.get(dedId(last.id, k)));
     f.last = last.date; if (!f.amount) f.amount = text(last.amount);
-    return f;
+    balance(f); return f;
   }
   const valueRows = (year) => S.held(year).filter((i) => asset(i.id)).map((i) => { const v = S.record(M.valueId(i.id, year)), on = v && !v.deleted; return { ...asset(i.id), cost: i.cost, book: i.book, year, price: on ? text(v.data.amount) : '', ...(on && { rate: v.data.rate }) }; });
   // 年末に株を持っていて、時価を入れられる年（新しい順）
@@ -357,8 +388,8 @@ export function wealth(x) {
   const incomeForm = (o = {}) => fillPay({ kind: 'income', type: 'salary', amount: '', date: today(), memo: '', ...o });
   const actions = {
     kind: (d) => { const f = form(), date = f?.date && L.isDate(f.date) ? f.date : today(); openSheet(d.v === 'tx' ? x.blankTx({ date }) : d.v === 'income' ? incomeForm({ date }) : blank('borrow', { date })); },
-    'inc-type': (d) => { const f = form(); if (f.type === d.v) return; f.type = d.v; f.taxSet = false; fillPay(f); autoTax(f); drawSheet(); },
-    'income-edit': (d) => { const t = S.incomes().find((i) => i.id === d.id); if (!t) return; const ds = S.deductions(t.id), by = new Map(ds.map((q) => [q.id, q.amount])); openSheet({ kind: 'income', ...t, amount: text(t.amount), tax: text(by.get(dedId(t.id, TAX)) ?? 0), taxSet: true, back: text(-by.get(dedId(t.id, 'back')) || ''), ...Object.fromEntries(DEDUCT.map(([k]) => [k, text(by.get(dedId(t.id, k)))])) }); },
+    'inc-type': (d) => { const f = form(); if (f.type === d.v) return; f.type = d.v; f.taxSet = false; fillPay(f); autoTax(f); balance(f); drawSheet(); },
+    'income-edit': (d) => { const t = S.incomes().find((i) => i.id === d.id); if (!t) return; const ds = S.deductions(t.id), by = new Map(ds.map((q) => [q.id, q.amount])); openSheet({ kind: 'income', ...t, amount: text(t.amount), tax: text(by.get(dedId(t.id, TAX)) ?? 0), taxSet: true, back: text(-by.get(dedId(t.id, 'back')) || ''), links: [...(t.links || [])], base: t.net === undefined ? 'gross' : 'net', net: text(t.net), ...Object.fromEntries(ALL.map(([k]) => [k, text(by.get(dedId(t.id, k)))])) }); balance(form()); },
     source: () => openSheet({ kind: 'source', name: '', icon: '💰', from: form() }),
     'source-edit': (d) => { const t = S.sources().find((v) => v.id === d.id); if (t) openSheet({ kind: 'source', id: t.id, name: t.name, icon: t.icon, from: form().from }); },
     'source-back': () => openSheet(form().from),
@@ -393,11 +424,18 @@ export function wealth(x) {
   // 入力のたびに、計算の結果だけを書き換える
   function input(el) {
     const f = form(); if (!f) return;
+    if (el.dataset.link) { f.links = el.checked ? [...(f.links || []), el.dataset.link] : f.links.filter((id) => id !== el.dataset.link); balance(f); return; }
+    if (f.kind === 'income' && el.dataset.f === 'date' && isPay(f.type)) {
+      if (f.last && L.isDate(f.date) && recorded(f.date.slice(0, 7), f.id).length) { f.last = null; for (const [k] of ALL) f[k] = ''; drawSheet(); return; }
+      const box = document.querySelector('#links'); if (box) box.innerHTML = h`${linkList(f)}`.toString();
+    }
+    if (f.kind === 'income' && ['amount', 'net'].includes(el.dataset.f)) f.base = el.dataset.f === 'net' ? 'net' : 'gross';
     if (f.kind === 'values' && el.dataset.f === 'year') { f.year = Number(el.value); f.rows = valueRows(f.year); return; }
     if (f.kind === 'values' && el.dataset.v) { const r = f.rows[el.dataset.v]; r.price = el.value; el.closest('.val').querySelector('.vt').innerHTML = valueText(r).toString(); }
     else if (['stockId', 'assetId'].includes(el.dataset.f)) f.taxSet = false; // 銘柄を選び直したら、税金も計算し直す
     else if (!('live' in el.dataset)) return;
     if (el.dataset.f === 'tax') f.taxSet = el.value !== ''; else autoTax(f);
+    balance(f);
     const o = document.querySelector('#out'); if (o) o.innerHTML = h`${live(f)}`.toString();
   }
 
@@ -407,10 +445,10 @@ export function wealth(x) {
   // ---------- 保存していない変更の一覧に出す文字 ----------
   const facts = {
     source: (d) => [['名前', d.name], ['アイコン', d.icon]],
-    income: (d) => [['種類', incType(d.type).name], ['金額', yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['メモ', d.memo]],
+    income: (d) => [['種類', incType(d.type).name], ['支払元', d.payer], ['金額', yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['メモ', d.memo]],
     asset: (d) => [['名前', d.name], ['金額', d.type === 'stock' ? (d.opening ? yen(d.opening.book) : '') : yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['口座', ACCT[d.acct]], ['借入元', d.lender], ['毎月の返済', d.monthly ? `${dayName(d.day)}に${yen(d.monthly)}` : ''], ['戻る予定', d.due?.replace(/-/g, '/')]],
     move: (d) => [['金額', yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['税金', d.tax ? yen(d.tax) : ''], ['残り', d.left !== undefined ? yen(d.left) : '']],
   };
   const changeTitle = (kind, d) => (kind === 'income' ? incType(d.type).name : kind === 'source' ? `収入の種類: ${d.name}` : kind === 'asset' ? `${{ debt: '借金', deposit: '預けた・貸した', stock: '株式' }[d.type]}: ${d.name}` : `${{ repay: '返した', back: '戻ってきた', buy: '株を買った', sell: '株を売った', value: '年末の時価', set: '実際の額に合わせた', refund: '立替が戻った' }[d.type]}${asset(d.assetId) ? `: ${asset(d.assetId).name}` : ''}`);
-  return { views, lentNote, sheets, actions, submits, input, tidyNumber, entries, entryRow, entrySlim, kindSeg, hero, result, inc, notices, waiting, worthCard, planCard, facts, changeTitle };
+  return { types, incType, recorded, leafName, isPay, dedId, put, stop, num, n0, money, note, line, views, lentNote, sheets, actions, submits, input, tidyNumber, entries, entryRow, entrySlim, kindSeg, hero, result, inc, notices, waiting, worthCard, planCard, facts, changeTitle };
 }

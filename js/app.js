@@ -3,6 +3,7 @@ import * as S from './store.js';
 import { h, raw } from './html.js';
 import { donut, columns } from './charts.js';
 import { wealth } from './wealth.js';
+import { bank } from './bank.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const main = $('#main'), nav = $('#nav'), sheet = $('#sheet');
@@ -162,7 +163,7 @@ const views = {
     return h`${head('設定')}<section class="card"><div class="rows">
       ${item('recurring', 'repeat', '繰り返し', '家賃などの自動記録と、毎月の入力のリマインド')}${item('categories', 'tag', 'カテゴリ', '大・中・小カテゴリの編集')}${item('marks', 'tag', '集計タグ', 'カテゴリとは別に、横断して集計する')}</div></section>
       <section class="card"><div class="rows"><label class="row"><span class="ico svg">${icon('cal')}</span><span class="mid"><span class="t">年の区切り</span><span class="s">分析の年の範囲</span></span><select class="inp" style="width:auto" data-i="yearType">${[['calendar', '暦年（1月〜12月）'], ['fiscal', '年度（4月〜翌3月）']].map(([v, l]) => h`<option value="${v}" ${(firstMonth() === 4) === (v === 'fiscal') && 'selected'}>${l}</option>`)}</select></label></div></section>
-      <section class="card"><div class="rows">${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
+      <section class="card"><div class="rows">${item('bank', 'bank', '過去の収入を入れる', '通帳のCSVからの取り込みと、源泉徴収票との照らし合わせ')}${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
       <section class="card"><div class="rows">${item('transfer', 'swap', '保存と受け渡し', `ファイルへの保存・読み込みと、${S.isMac ? 'iPhone' : 'Mac'}との受け渡し`)}</div></section>`;
   },
   marks() {
@@ -461,6 +462,7 @@ const FACTS = {
 function changeRow({ id, kind, how, now, was }) {
   if (W.facts[kind]) { const f = W.facts[kind], was0 = how === 'edit' && was ? f(was) : null; return h`<div class="row"><span class="mid"><span class="t">${W.changeTitle(kind, now)}</span><span class="s">${now.date?.replace(/-/g, '/')}</span>${was0 ? f(now).map(([k, v], i) => ((was0[i][1] || '') !== (v || '') ? h`<span class="diff"><b>${k}</b> <del>${was0[i][1] || 'なし'}</del> → <ins>${v || 'なし'}</ins></span>` : '')) : ''}</span>${now.amount !== undefined ? h`<span class="amt num">${yen(now.amount)}</span>` : ''}</div>`; }
   if (id === 'setting-start') return h`<div class="row"><span class="mid"><span class="t">預金・現金のはじめの設定</span></span><span class="amt num">${yen(now.value.cash)}</span></div>`;
+  if (id.startsWith('setting-slip-')) return h`<div class="row"><span class="mid"><span class="t">${id.slice(13)}年の源泉徴収票</span></span><span class="amt num">${yen(now.value.pay)}</span></div>`;
   if (id === 'setting-rate') return h`<div class="row"><span class="mid"><span class="t">見込みの税率: ${now.value}%</span></span></div>`;
   if (now.skip) return h`<div class="row"><span class="mid"><span class="t">${S.reminders().find((r) => r.id === now.of)?.name || '削除したリマインド'}</span><span class="s">${mlabel(now.ym)}分を「なし」か「入力済み」にする印</span></span></div>`;
   const facts = FACTS[kind] || (() => []), old = how === 'edit' && was ? facts(was) : [];
@@ -941,7 +943,9 @@ const actions = {
   'td-undo': async () => { const { fn } = ui.tidy.undo; ui.tidy.undo = null; await fn(); render(true); toast('元に戻しました'); },
 };
 const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, netButton, spanNav, periodNav, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, plTabs, blankTx, txRow });
-Object.assign(views, W.views); Object.assign(sheets, W.sheets); Object.assign(actions, W.actions);
+const B = bank({ ui, form: () => form, head, field, option, shell, toast, render, openSheet, closeSheet, confirmSheet, seg }, W);
+for (const M of [W, B]) { Object.assign(views, M.views); Object.assign(sheets, M.sheets); Object.assign(actions, M.actions); }
+Object.assign(W.submits, B.submits);
 actions['pl-cat'] = (d) => { ui.anCat = d.id || null; ui.anGenre = null; ui.an = 'cat'; go('analysis'); };
 async function run(name, data) { try { await actions[name]?.(data); } catch (e) { console.error(e); toast(e.message || '処理できませんでした'); } }
 document.addEventListener('click', (e) => { const el = e.target.closest('[data-a]'); if (el) { e.preventDefault(); run(el.dataset.a, el.dataset); } else if (e.target.closest('[data-amount]') && touch && form && !form.pad) { form.pad = true; drawSheet(); } });
@@ -952,7 +956,7 @@ sheet.addEventListener('input', (e) => {
   if (el.dataset.g) form.genres[el.dataset.g].name = el.value;
   if (!k) return W.input(el);
   form[k] = el.type === 'checkbox' ? el.checked : form.kind === 'when' ? Number(el.value) : el.value;
-  W.input(el);
+  W.input(el); B.input(el);
   if (k === 'memo') fitMemo();
   if (k === 'expr') $('#calc').textContent = calcText(form);
   if (k === 'pickCat') form.pickGenre = form.pickSub = '';
@@ -981,6 +985,7 @@ main.addEventListener('change', async (e) => {
     if (k === 'jump') { if (el.value) jumpTo(el.value); el.value = ''; }
     if (k === 'td-size') { await S.setTidy({ ...S.tidy(), size: Number(el.value) }); ui.tidy.copied.clear(); ui.tidy.view = null; render(true); }
     if (k === 'yearType') { await S.setSetting('yearType', el.value); ui.year = L.yearOf(ui.period, firstMonth()); render(true); toast(`年の区切りを「${firstMonth() === 1 ? '暦年' : '年度'}」にしました`); }
+    if (/^bank/.test(k)) return await B.change(el);
     if (k === 'pack' && el.files[0]) {
       const text = await el.files[0].text(); el.value = '';
       const r = S.readPack(text);
@@ -1015,7 +1020,7 @@ addEventListener('scroll', () => tip.classList.remove('on'), { passive: true });
 
 // ---------- 描画 ----------
 const route = () => { const r = location.hash.slice(2).split('/')[0]; return Object.hasOwn(views, r) ? r : 'home'; };
-const SUB = ['transfer', 'recurring', 'categories', 'marks', 'tidy'];
+const SUB = ['transfer', 'recurring', 'categories', 'marks', 'tidy', 'bank'];
 function drawNav(r) {
   const a = (id, ic, l, cls = '') => h`<a href="#/${id}" class="${cls}" ${r === id || (id === 'pl' && r === 'analysis' && innerWidth < 820) || (id === 'settings' && SUB.includes(r) && !(innerWidth >= 820 && r === 'recurring')) ? raw('aria-current="page"') : ''}>${icon(ic)}${l}</a>`;
   nav.innerHTML = h`<span class="brand">家計簿</span>${a('home', 'home', 'ホーム', S.pending().length || W.waiting() ? 'has' : '')}${a('history', 'list', '履歴')}<button class="add" data-a="add">${icon('plus')}入力</button>${a('pl', 'chart', '収支')}${a('assets', 'bank', '資産')}${a('analysis', 'chart', '分析', 'wide')}${a('recurring', 'repeat', '繰り返し', 'wide')}${a('settings', 'gear', '設定', 'wide')}`;
