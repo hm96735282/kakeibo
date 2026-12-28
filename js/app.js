@@ -46,8 +46,10 @@ const fulldate = (d) => `${d.slice(0, 4) !== today().slice(0, 4) ? `${d.slice(0,
 const when = (ms) => (ms ? new Date(ms).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'まだありません');
 const head = (title, back) => h`<div class="head"><div class="left">${back && h`<a class="back" href="#/${back}" aria-label="戻る">${icon('left')}</a>`}<h1>${title}</h1></div><div class="right">${syncPill()}${!back && title !== '設定' ? h`<a class="gear" href="#/settings" aria-label="設定">${icon('gear')}</a>` : ''}</div></div>${banner()}`;
 const FREQ = { daily: '毎日', weekly: '毎週', monthly: '毎月' };
+const exportDue = () => !S.isMac && S.autoDue();
+const EXPORT_NOTE = 'まだ保存していない変更があります。「AirDrop」か「“ファイル”に保存」（保存先は「このiPhone内」）を選んでください。';
 function banner() {
-  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${!S.isMac && S.autoDue() ? h`<div class="note ask"><span><b>${FREQ[S.freq()]}の書き出しの時期です。</b>まだ保存していない変更があります。「AirDrop」か「“ファイル”に保存」（保存先は「このiPhone内」）を選んでください。</span><button class="btn pri sm" data-a="send">書き出す</button></div>` : ''}</div>`;
+  return h`<div id="banner">${!S.installed && !S.isMac ? h`<p class="note warn"><b>先にホーム画面へ追加してください。</b>共有ボタンから「ホーム画面に追加」を選び、そのアイコンから開いて記録を始めます。Safariで付けた記録は、アイコンの画面には出ません。</p>` : ''}${exportDue() && route() !== 'home' ? h`<div class="note ask"><span><b>${FREQ[S.freq()]}の書き出しの時期です。</b>${EXPORT_NOTE}</span><button class="btn pri sm" data-a="send">書き出す</button></div>` : ''}</div>`;
 }
 function syncPill() {
   const n = S.dirtyCount();
@@ -85,34 +87,48 @@ function txGroups(list) {
 
 // これまでの出張の記録に「払い戻しあり」を付ける、1度だけの案内。済んだら出さない
 let refundDone = null, fuelDone = null;
-function refundCard() {
-  if (refundDone) return h`<section class="card"><h2>出張の記録${refundDone.count}件を「払い戻しあり」にしました</h2><p class="sub" style="margin:6px 0 12px">「元に戻す」は、この画面を開いている間だけ使えます。1件ずつなら、記録の編集画面でいつでも変えられます。</p><div class="btns"><button class="btn" data-a="refund-undo">元に戻す</button><button class="btn pri" data-a="refund-ok">閉じる</button></div></section>`;
-  const list = S.refundTargets(); if (!list.length) return '';
-  return h`<section class="card"><h2>これまでの出張の記録を「払い戻しあり」にする</h2><p class="sub" style="margin:6px 0 12px">「出張」の交通費と宿泊費で、払い戻しの印がない${list.length.toLocaleString()}件が対象です。</p><button class="btn pri" data-a="refund-all">確認する</button></section>`;
+const notice = (ic, title, text, buttons) => h`<div class="row notice"><span class="ico plain">${ic}</span><span class="mid"><span class="t">${title}</span>${text && h`<span class="s">${text}</span>`}</span><span class="acts">${buttons}</span></div>`;
+const nbtn = (label, a, cls = '', attrs = '') => h`<button class="btn sm ${cls}" data-a="${a}" ${attrs}>${label}</button>`;
+const UNDO_NOTE = '「元に戻す」は、この画面を開いている間だけ使えます。1件ずつなら、記録の編集画面でいつでも変えられます。';
+function refundNotice() {
+  if (refundDone) return notice('💼', `出張の記録${refundDone.count}件を「払い戻しあり」にしました`, UNDO_NOTE, h`${nbtn('元に戻す', 'refund-undo')}${nbtn('閉じる', 'refund-ok', 'pri')}`);
+  const n = S.refundTargets().length;
+  return n ? notice('💼', 'これまでの出張の記録を「払い戻しあり」にする', `「出張」の交通費と宿泊費で、払い戻しの印がない${n.toLocaleString()}件が対象です。`, nbtn('確認する', 'refund-all', 'pri')) : '';
 }
 // これまでのガソリンの記録を、集計タグを見て小カテゴリの「車」と「バイク」に分ける。決められない記録は1件ずつ選ぶ
-function fuelCard() {
-  if (fuelDone) return h`<section class="card"><h2>ガソリンの記録${fuelDone.count.toLocaleString()}件を分けました</h2><p class="sub" style="margin:6px 0 12px">「元に戻す」は、この画面を開いている間だけ使えます。1件ずつなら、記録の編集画面でいつでも変えられます。</p><div class="btns"><button class="btn" data-a="fuel-undo">元に戻す</button><button class="btn pri" data-a="fuel-ok">閉じる</button></div></section>`;
+function fuelNotice() {
+  if (fuelDone) return notice('⛽', `ガソリンの記録${fuelDone.count.toLocaleString()}件を分けました`, UNDO_NOTE, h`${nbtn('元に戻す', 'fuel-undo')}${nbtn('閉じる', 'fuel-ok', 'pri')}`);
   const f = S.fuelTargets(); if (!f) return '';
   const sure = f.car.length + f.bike.length;
-  return h`<section class="card"><h2>${sure ? 'これまでのガソリンの記録を、車とバイクに分ける' : '車かバイクか決まっていないガソリンの記録'}</h2><p class="sub" style="margin:6px 0 12px">${sure ? `集計タグから分けられるのは${sure.toLocaleString()}件です。` : ''}${f.rest.length ? `${sure ? 'このほかに、' : ''}タグでは決められない記録が${f.rest.length.toLocaleString()}件あります。` : ''}</p><div class="btns">${sure ? '' : h`<button class="btn" data-a="fuel-leave">このままにする</button>`}<button class="btn pri" data-a="fuel">${sure ? '確認する' : '選ぶ'}</button></div></section>`;
+  return notice('⛽', sure ? 'これまでのガソリンの記録を、車とバイクに分ける' : '車かバイクか決まっていないガソリンの記録', `${sure ? `集計タグから分けられるのは${sure.toLocaleString()}件です。` : ''}${f.rest.length ? `${sure ? 'このほかに、' : ''}タグでは決められない記録が${f.rest.length.toLocaleString()}件あります。` : ''}`,
+    h`${sure ? '' : nbtn('このままにする', 'fuel-leave')}${nbtn(sure ? '確認する' : '選ぶ', 'fuel', 'pri')}`);
 }
 // まだ入力していない毎月の支出。入力するか「なし」にするまで残す
-function pendingCard() {
-  const list = S.pending(); if (!list.length) return '';
-  const tx = S.txs();
-  return h`<section class="card due"><header><h2>まだ入力していない毎月の支出</h2><a href="#/recurring">編集</a></header><div class="rows">${list.map((r) => {
+function pendingNotices() {
+  const list = S.pending(), tx = list.length ? S.txs() : [];
+  return list.map((r) => {
     const last = tx.find((t) => t.id.startsWith(L.entryId(r.id, ''))), near = tx.find((t) => t.date.startsWith(r.ym) && t.categoryId === r.categoryId && t.genreId === r.genreId && t.subId === r.subId && (!r.place || t.place === r.place) && (!r.item || t.item === r.item) && !/^(rem|rec)-/.test(t.id));
-    return h`<div class="row">${catIcon(S.catMap().get(r.categoryId))}<span class="mid"><span class="t">${r.name}</span><span class="s">${r.ym.slice(0, 4) === today().slice(0, 4) ? '' : `${r.ym.slice(0, 4)}年`}${Number(r.ym.slice(5))}月分（${Number(r.date.slice(8))}日）${last ? `　前回 ${yen(last.amount)}` : ''}</span>${near && h`<span class="s near">似た記録があります: ${Number(near.date.slice(5, 7))}月${Number(near.date.slice(8))}日 ${yen(near.amount)}</span>`}</span><button class="btn sm" data-a="rem-skip" data-id="${r.id}" data-ym="${r.ym}" aria-label="${r.name}の${Number(r.ym.slice(5))}月分を${near ? '入力済みにする' : 'なしにする'}">${near ? '入力済み' : 'なし'}</button><button class="btn sm pri" data-a="rem-fill" data-id="${r.id}" data-ym="${r.ym}">入力</button></div>`; })}</div></section>`;
+    return h`<div class="row notice">${catIcon(S.catMap().get(r.categoryId))}<span class="mid"><span class="t">${r.name}</span><span class="s">${r.ym.slice(0, 4) === today().slice(0, 4) ? '' : `${r.ym.slice(0, 4)}年`}${Number(r.ym.slice(5))}月分（${Number(r.date.slice(8))}日）${last ? `　前回 ${yen(last.amount)}` : ''}</span>${near && h`<span class="s near">似た記録があります: ${Number(near.date.slice(5, 7))}月${Number(near.date.slice(8))}日 ${yen(near.amount)}</span>`}</span><span class="acts"><button class="btn sm" data-a="rem-skip" data-id="${r.id}" data-ym="${r.ym}" aria-label="${r.name}の${Number(r.ym.slice(5))}月分を${near ? '入力済みにする' : 'なしにする'}">${near ? '入力済み' : 'なし'}</button><button class="btn sm pri" data-a="rem-fill" data-id="${r.id}" data-ym="${r.ym}">入力</button></span></div>`;
+  });
+}
+// ホームの「お知らせ」。入力や確認を促すものは、すべてここに並べる
+function notices() {
+  const other = S.isMac ? 'iPhone' : 'Mac', monthly = pendingNotices();
+  const list = [
+    exportDue() && notice('📤', `${FREQ[S.freq()]}の書き出しの時期です`, EXPORT_NOTE, nbtn('書き出す', 'send', 'pri')),
+    ...monthly, ...W.notices(notice, nbtn),
+    S.isOldSet() && notice('🏷️', 'カテゴリが以前の構成です', `${other}が新しい構成になっていれば、${other}の家計簿で作ったファイルを読み込むと、この${S.isMac ? 'Mac' : 'iPhone'}もカテゴリと記録がそろいます。`, nbtn('読み込む画面へ', 'go', 'pri', h`data-v="transfer"`)),
+    refundNotice(), fuelNotice(),
+  ].filter(Boolean);
+  return h`<section id="notices" class="card ${list.length ? 'due' : 'calm'}"><header><h2>お知らせ${list.length ? h`<b class="count num">${list.length}</b>` : ''}</h2>${monthly.length ? h`<a href="#/recurring">毎月の項目を編集</a>` : ''}</header>${list.length ? h`<div class="rows">${list}</div>` : h`<p class="sub">今はありません。</p>`}</section>`;
 }
 // ---------- 画面 ----------
 const views = {
   home() {
-    const other = S.isMac ? 'iPhone' : 'Mac', start = S.isOldSet() ? h`<section class="card"><h2>カテゴリが以前の構成です</h2><p class="sub" style="margin:6px 0 12px">${other}が新しい構成になっていれば、${other}の家計簿で作ったファイルを読み込むと、この${S.isMac ? 'Mac' : 'iPhone'}もカテゴリと記録がそろいます。</p><button class="btn pri" data-a="go" data-v="transfer">ファイルを読み込む画面へ</button></section>` : '';
     // ホームはいつも今月を表示する。月を選ぶのは履歴と分析
     const now = curPeriod(), range = L.periodRange(now), recent = latest(range.end), tx = L.inRange(S.txs(), range), s = spent(tx), back = tx.filter((t) => t.refund && !t.excluded);
     const cats = groupSum(tx, (t) => t.categoryId);
-    return h`${head('ホーム')}${start}${refundCard()}${fuelCard()}${pendingCard()}${W.valueCard()}${netButton()}<div class="grid2"><div>
+    return h`${head('ホーム')}${notices()}${netButton()}<div class="grid2"><div>
       ${W.hero(mlabel(now), W.result(range), back.length ? h`<p class="sub num">${ui.noRefund ? '除いた' : 'うち'}払い戻しあり ${yen(L.spent(back))}（${back.length}件）</p>` : '')}
       <section class="card"><header><h2>${Number(now.slice(5))}月の支出</h2><button class="link" data-a="home-go" data-v="analysis">分析</button></header>${cats.length ? h`${catDonut(cats, '支出', s)}<div class="legend-rows">${legendRows(cats)}</div>` : h`<p class="sub">今月の支出はまだありません。</p>`}</section>
       </div><div>${W.worthCard()}${W.planCard()}
@@ -994,7 +1010,7 @@ const route = () => { const r = location.hash.slice(2).split('/')[0]; return Obj
 const SUB = ['transfer', 'recurring', 'categories', 'marks', 'tidy'];
 function drawNav(r) {
   const a = (id, ic, l, cls = '') => h`<a href="#/${id}" class="${cls}" ${r === id || (id === 'pl' && r === 'analysis' && innerWidth < 820) || (id === 'settings' && SUB.includes(r) && !(innerWidth >= 820 && r === 'recurring')) ? raw('aria-current="page"') : ''}>${icon(ic)}${l}</a>`;
-  nav.innerHTML = h`<span class="brand">家計簿</span>${a('home', 'home', 'ホーム', S.pending().length || S.valuesDue() ? 'has' : '')}${a('history', 'list', '履歴')}<button class="add" data-a="add">${icon('plus')}入力</button>${a('pl', 'chart', '収支')}${a('assets', 'bank', '資産')}${a('analysis', 'chart', '分析', 'wide')}${a('recurring', 'repeat', '繰り返し', 'wide')}${a('settings', 'gear', '設定', 'wide')}`;
+  nav.innerHTML = h`<span class="brand">家計簿</span>${a('home', 'home', 'ホーム', S.pending().length || W.waiting() ? 'has' : '')}${a('history', 'list', '履歴')}<button class="add" data-a="add">${icon('plus')}入力</button>${a('pl', 'chart', '収支')}${a('assets', 'bank', '資産')}${a('analysis', 'chart', '分析', 'wide')}${a('recurring', 'repeat', '繰り返し', 'wide')}${a('settings', 'gear', '設定', 'wide')}`;
 }
 function render(keep) {
   const r = route(), y = scrollY;
@@ -1007,6 +1023,7 @@ S.subscribe((what) => {
   if (what === 'data') { if (!typing()) render(true); }
   else document.querySelectorAll('.sync').forEach((el) => { el.outerHTML = syncPill(); });
   if (what === 'status' && $('#banner')) $('#banner').outerHTML = banner();
+  if (what === 'status' && $('#notices')) $('#notices').outerHTML = notices();
 });
 // 期限が来ていたら書き出す。iPhoneでは自動で書き出せないので、画面上のお知らせ(banner)に任せる
 // 同じ名前のタグをまとめたときの知らせ
@@ -1016,6 +1033,7 @@ async function autoExport() {
   if (!S.autoDue() || sheet.open || typing() || document.visibilityState !== 'visible') return;
   if (S.isMac) { await actions['save-file'](); return; }
   if ($('#banner')) $('#banner').outerHTML = banner();
+  if ($('#notices')) $('#notices').outerHTML = notices();
 }
 // 開いたまま日付が変わったら、その日のリマインドを出す
 let drawnOn = today();

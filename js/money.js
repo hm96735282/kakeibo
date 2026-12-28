@@ -112,7 +112,7 @@ export const valueId = (assetId, year) => `val-${assetId}-${year}`;
 export function dueValues(data, today) {
   if (!data.start) return null;
   const has = new Set(data.moves.filter((m) => m.type === 'value').map((m) => `${m.assetId}-${m.date.slice(0, 4)}`));
-  for (let y = Number(data.start.date.slice(0, 4)); `${y}-12-31` <= today; y++) {
+  for (let y = Number(data.start.date.slice(0, 4)); `${y + 1}-02-01` <= today; y++) { // 証券会社の書類が届く、翌年の2月から
     const list = heldAt(data, y).filter((x) => !has.has(`${x.id}-${y}`));
     if (list.length) return { year: y, ids: list.map((x) => x.id) };
   }

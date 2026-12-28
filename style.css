@@ -260,3 +260,7 @@ div.sumline{display:flex;align-items:center;justify-content:space-between;gap:12
 .head .right{display:flex;align-items:center;gap:6px}.head .gear{display:grid;place-items:center;width:40px;height:40px;color:var(--ink2);margin-right:-8px}
 .cal .num.plus{color:color-mix(in srgb,var(--c3) 62%,var(--ink))}
 @media(min-width:820px){.head .gear,.tabs-n{display:none}}
+
+/* ホームのお知らせ */
+#notices h2{display:flex;align-items:center;gap:8px}#notices .count{background:var(--accent);color:var(--on-accent);border-radius:99px;min-width:22px;padding:1px 7px;text-align:center;font-size:.8rem;line-height:1.5}
+#notices.calm{display:flex;align-items:center;gap:12px;padding-block:12px}#notices.calm header{margin:0}#notices .notice{flex-wrap:wrap}#notices .notice .mid{flex:1 1 130px}#notices .acts{display:flex;gap:8px;margin-left:auto}
