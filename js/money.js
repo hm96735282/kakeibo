@@ -10,6 +10,9 @@
 //           売った { type: 'sell', assetId, amount, tax, held, sold }（held と sold は一部だけのとき）
 //           時価   { type: 'value', assetId, amount, rate }    合わせた { type: 'set', amount: 実際の額 }（以前の画面で入れたものだけ。口座の残高は入力しない）
 // start: { date, at, cash, advance }  使い始めた日と、そのときの「預金・現金」と、会社から戻っていない立替
+//           払った { type: 'pay', assetId: 支出のID, amount: 元の額のうち払った分, part }  手数料は別の支出（fee-<ID>）にする
+//           払わないことにした { type: 'waive', assetId: 支出のID, amount }
+// due: true の支出は、まだ払っていない。預金・現金は減らさず、同じ額の負債（type: 'due'）にする
 // flow: true は「出入りだけ」（実質の収入・支出ではない）の印。借りた・返したは、印がなくても出入りだけ
 // opening の付いた資産・借金は、前からあったもの。登録しても、預金・現金は動かない
 import { addMonths, dueDates, periodRange } from './lib.js';
@@ -38,7 +41,8 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, 
   for (const { kind, date, r } of events) {
     // cash: 預金・現金の増減, inc・exp: 収入と支出, adv: 立替中の増減, gain: 損益, adj: 合わせた分, open: あとから登録した分
     const e = { date, kind, r, cash: 0, inc: 0, exp: 0, adv: 0, gain: 0, adj: 0, open: 0 }, a = items.get(r.assetId), it = s.items.get(r.assetId);
-    if (kind === 'tx') { e.cash = -r.amount; if (r.refund) e.adv = r.amount; else e.exp = r.amount; } // 払い戻しありは、支出ではなく立替中の資産
+    if (kind === 'tx' && r.due) { e.exp = r.amount; s.items.set(r.id, { id: r.id, type: 'due', left: r.amount }); }
+    else if (kind === 'tx') { e.cash = -r.amount; if (r.refund) e.adv = r.amount; else e.exp = r.amount; } // 払い戻しありは、支出ではなく立替中の資産
     else if (kind === 'income') { e.cash = e.inc = r.amount; }
     else if (kind === 'refund') { const back = Math.min(Math.max(0, s.advance), r.amount); e.cash = r.amount; e.adv = -back; e.adj = r.amount - back; } // 立替中より多く戻った分は、記録し忘れとみなす
     else if (kind === 'open') {
@@ -49,7 +53,11 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, 
         if (r.opening) e.open = -sign * r.amount; else e.cash = sign * r.amount;
       }
     } else if (kind === 'set') { e.cash = e.adj = r.amount - s.cash; }
-    else if (!a) continue; // 消した資産の動き
+    else if (kind === 'pay' || kind === 'waive') {
+      if (!it) continue;
+      const off = Math.min(r.amount, it.left); it.left -= off;
+      if (kind === 'pay') { e.cash = -r.amount; e.gain = off - r.amount; } else e.gain = off; // 元の支出をあとで減らして、払いすぎになった分は損失
+    } else if (!a) continue; // 消した資産の動き
     else if (kind === 'repay') {
       if (!it) continue;
       const paid = Math.min(r.amount, it.left), left = r.left ?? it.left - paid;
@@ -73,8 +81,8 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, 
 }
 function totals(s) {
   const of = (type) => [...s.items.values()].filter((x) => x.type === type).reduce((n, x) => n + (type === 'stock' ? x.book : x.left), 0);
-  const deposit = of('deposit'), stock = of('stock'), debt = of('debt'), assets = s.cash + s.advance + deposit + stock;
-  return { deposit, stock, debt, assets, net: assets - debt };
+  const deposit = of('deposit'), stock = of('stock'), due = of('due'), debt = of('debt') + due, assets = s.cash + s.advance + deposit + stock;
+  return { deposit, stock, due, debt, assets, net: assets - debt };
 }
 // 期間の中の合計。純資産の増減 = 収入 − 支出 + 損益 + 合わせた分 + あとから登録した分
 export function sums(log, start, end) {
@@ -84,10 +92,10 @@ export function sums(log, start, end) {
 }
 
 // 期間の収支を、2つの基準で出すための内訳。
-//   cash: 預金・現金の増減 = 実質の収支 + 印の付いた分 + 借入 − 返済 + ほかの出し入れ（others）
+//   cash: 預金・現金の増減 = 実質の収支（まだ払っていない支出を除く） + 印の付いた分 + 借入 − 返済 − あとで払う分の支払い + ほかの出し入れ（others）
 //   net:  純資産の増減     = 実質の収支 + 印の付いた分 + 損益 + 合わせた分 + 前からある分の登録
 export function statement(log, start, end) {
-  const s = { incomes: [], expenses: [], loans: [], repaid: [], others: new Map(), gains: [], ...sums(log, start, end) };
+  const s = { incomes: [], expenses: [], loans: [], repaid: [], paid: [], others: new Map(), gains: [], ...sums(log, start, end) };
   for (const e of log) {
     if (e.date < start || e.date > end) continue;
     const { kind, r } = e, move = (k, v) => v && s.others.set(k, (s.others.get(k) || 0) + v);
@@ -96,6 +104,7 @@ export function statement(log, start, end) {
     else if (kind === 'tx') { if (r.refund) move('lent', e.cash); else s.expenses.push(r); }
     else if (kind === 'open' && r.type === 'debt') { if (e.cash) s.loans.push(r); }
     else if (kind === 'repay') { if (e.cash) s.repaid.push({ ...r, amount: -e.cash }); }
+    else if (kind === 'pay') s.paid.push({ ...r, amount: -e.cash });
     else {
       if (e.interest) s.incomes.push({ type: 'interest', amount: e.interest, date: e.date });
       move(kind === 'open' ? r.type : kind, e.cash - (e.interest || 0));
@@ -103,6 +112,7 @@ export function statement(log, start, end) {
   }
   const of = (l, flow) => l.reduce((n, t) => (!!t.flow === flow ? n + t.amount : n), 0);
   s.real = of(s.incomes, false) - of(s.expenses, false); s.marked = of(s.incomes, true) - of(s.expenses, true);
+  s.unpaid = s.expenses.reduce((n, t) => (t.due ? n + t.amount : n), 0);
   s.net = s.inc - s.exp + s.gain + s.adj + s.open;
   return s;
 }

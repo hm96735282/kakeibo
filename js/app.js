@@ -72,7 +72,7 @@ const netButton = () => h`<div class="net"><button data-a="net" aria-pressed="${
 function txRow(t, date) {
   const c = S.catMap().get(t.categoryId), g = S.node(t.genreId), u = S.node(t.subId);
   const title = c?.name || '未分類';
-  return h`<button class="row ${counts(t) ? '' : 'dim'}" data-a="edit" data-id="${t.id}">${catIcon(c)}<span class="mid"><span class="t">${title}${g && ` › ${g.name}`}${u && ` › ${u.name}`}</span><span class="s">${[date && fulldate(t.date), t.place, t.item, t.memo].filter(Boolean).join('・')}</span>${t.marks.length ? h`<span class="s tags">${L.markLabels(S.groups())(t.marks).map((x) => `#${x}`).join(' ')}</span>` : ''}</span><span class="amt num">${yen(t.amount)}${t.excluded ? h`<small>集計外</small>` : ''}${t.refund ? h`<small class="refund ${t.refund}">${REFUND[t.refund]}</small>` : ''}${t.flow ? h`<small>出入りだけ</small>` : ''}</span></button>`;
+  return h`<button class="row ${counts(t) ? '' : 'dim'}" data-a="edit" data-id="${t.id}">${catIcon(c)}<span class="mid"><span class="t">${title}${g && ` › ${g.name}`}${u && ` › ${u.name}`}</span><span class="s">${[date && fulldate(t.date), t.place, t.item, t.memo].filter(Boolean).join('・')}</span>${t.marks.length ? h`<span class="s tags">${L.markLabels(S.groups())(t.marks).map((x) => `#${x}`).join(' ')}</span>` : ''}</span><span class="amt num">${yen(t.amount)}${t.excluded ? h`<small>集計外</small>` : ''}${t.refund ? h`<small class="refund ${t.refund}">${REFUND[t.refund]}</small>` : ''}${t.flow ? h`<small>出入りだけ</small>` : ''}${t.due ? h`<small>${W.dueText(t)}</small>` : ''}</span></button>`;
 }
 const anyRow = (t, date) => (t.entry ? W.entryRow(t, date) : txRow(t, date));
 // 支出とそれ以外の記録を、日付の新しい順に合わせる（どちらも並べ替え済み）
@@ -270,7 +270,7 @@ function histBody() {
 // 全期間の一覧。月ごとに見出しと合計を付け、1件を1行で並べる。
 // 件数が多くても重くならないように、下まで進んだら続きの月を足す
 let months = [], shownMonths = 0;
-const slimRow = (t) => { if (t.entry) return W.entrySlim(t); const c = S.catMap().get(t.categoryId), low = S.node(t.subId || t.genreId)?.name || c?.name || '未分類', text = [t.place, t.item, t.memo].filter(Boolean).join('・'); return h`<button class="slim ${counts(t) ? '' : 'dim'}" data-a="edit" data-id="${t.id}"><span class="d num">${Number(t.date.slice(8))}日</span><span class="e" style="--c:${color(c)}">${c?.icon || '❔'}</span><span class="x">${text || low}${text && h`<small>${low}</small>`}</span><span class="amt num">${yen(t.amount)}${t.refund && h`<small class="refund ${t.refund}">${REFUND[t.refund]}</small>`}${t.excluded && h`<small>集計外</small>`}${t.flow && h`<small>出入りだけ</small>`}</span></button>`; };
+const slimRow = (t) => { if (t.entry) return W.entrySlim(t); const c = S.catMap().get(t.categoryId), low = S.node(t.subId || t.genreId)?.name || c?.name || '未分類', text = [t.place, t.item, t.memo].filter(Boolean).join('・'); return h`<button class="slim ${counts(t) ? '' : 'dim'}" data-a="edit" data-id="${t.id}"><span class="d num">${Number(t.date.slice(8))}日</span><span class="e" style="--c:${color(c)}">${c?.icon || '❔'}</span><span class="x">${text || low}${text && h`<small>${low}</small>`}</span><span class="amt num">${yen(t.amount)}${t.refund && h`<small class="refund ${t.refund}">${REFUND[t.refund]}</small>`}${t.excluded && h`<small>集計外</small>`}${t.flow && h`<small>出入りだけ</small>`}${t.due && h`<small>${W.dueText(t)}</small>`}</span></button>`; };
 const monthHtml = (m) => h`<section class="mon" data-ym="${m.ym}"><h2><span>${mlabel(m.ym)}</span><small class="num">${m.list.length.toLocaleString()}件　${yen(ui.refund ? m.list.reduce((n, t) => n + t.amount, 0) : spent(m.list))}</small></h2><div class="card">${m.list.map(slimRow)}</div></section>`;
 // 次に表示する月。表示した件数が ui.limit を超えるまで進める
 function nextMonths() { const from = shownMonths; let n = months.slice(0, from).reduce((s, m) => s + m.list.length, 0); while (shownMonths < months.length && n < ui.limit) n += months[shownMonths++].list.length; return months.slice(from, shownMonths).map(monthHtml); }
@@ -454,7 +454,7 @@ function changeGroups() {
 const catNames = (t) => [t.categoryId, t.genreId, t.subId].filter(Boolean).map((id) => S.node(id)?.name).filter(Boolean).join(' › ') || '未分類';
 // 見比べる項目。[項目名, 表示する文字] を同じ順で返す
 const FACTS = {
-  tx: (d) => { const t = S.describe(d); return [['日付', d.date?.replace(/-/g, '/')], ['金額', yen(d.amount)], ['カテゴリ', catNames(t)], ['集計タグ', L.markLabels(S.groups())(t.marks).join('、')], ['お店', d.place], ['品目', d.item], ['メモ', d.memo], ['払い戻し', d.refund ? '払い戻しあり' : 'なし'], ['区分', d.flow ? '出入りだけ' : '実質の支出'], ['集計', d.excluded ? '含めない' : '含める']]; },
+  tx: (d) => { const t = S.describe(d); return [['日付', d.date?.replace(/-/g, '/')], ['金額', yen(d.amount)], ['カテゴリ', catNames(t)], ['集計タグ', L.markLabels(S.groups())(t.marks).join('、')], ['お店', d.place], ['品目', d.item], ['メモ', d.memo], ['払い戻し', d.refund ? '払い戻しあり' : 'なし'], ['区分', d.flow ? '出入りだけ' : d.due ? 'あとで払う' : '実質の支出'], ['集計', d.excluded ? '含めない' : '含める']]; },
   recurring: (d) => { const { 0: date, ...t } = FACTS.tx(d); return [...Object.values(t), ['頻度', freqLabel(d)], ['開始日', d.start], ['終了日', d.end], ['自動記録', d.active ? '有効' : '無効']]; },
   reminder: (d) => { const { 0: date, 1: amount, ...t } = FACTS.tx(d); return [['名前', d.name], ['毎月の日', d.day === 31 ? '末日' : `${d.day}日`], ...Object.values(t).slice(0, 4), ['いつから', d.start && mlabel(d.start)], ['知らせる', d.active ? '有効' : '無効']]; },
   tag: (d) => [['名前', d.name], ['アイコン', d.icon], ['場所', S.node(d.parent)?.name || groupName(d.parent)], ['並び順', String((d.order ?? 0) + 1)], ['入力画面', d.hidden ? '出さない' : '出す'], ['集計タグ', (d.marks || []).map(groupName).filter(Boolean).join('、')]],
@@ -499,7 +499,7 @@ const padKeys = () => h`<div class="pad">${[...'789÷456×123−'].map((k) => ke
 const key = (k) => h`<button data-a="pad" data-v="${k}" class="${'÷×−+'.includes(k) ? 'op' : ''}" aria-label="${k === '⌫' ? '1文字消す' : k}">${k}</button>`;
 function catPicker(f) {
   const cats = S.categories().filter((c) => !c.hidden || c.id === f.categoryId), c = S.catMap().get(f.categoryId), subs = S.node(f.genreId)?.kids || [];
-  return h`<div class="cats">${cats.map((x) => h`<button data-a="pick-cat" data-id="${x.id}" aria-pressed="${String(x.id === f.categoryId)}">${catIcon(x)}<span>${x.name}</span></button>`)}${f.kind === 'mv' || (f.kind === 'tx' && !f.id && !f.newId) ? h`<button data-a="to-repay" aria-pressed="${String(f.kind === 'mv')}"><span class="ico plain">💳</span><span>借金の返済</span></button>` : ''}</div>${c?.genres?.length ? h`<div class="chips">${c.genres.map((g) => h`<button data-a="pick-genre" data-id="${g.id}" aria-pressed="${String(g.id === f.genreId)}">${g.name}</button>`)}</div>` : ''}${subs.length ? h`<div class="chips subs" role="group" aria-label="小カテゴリ">${subs.map((x) => h`<button data-a="pick-sub" data-id="${x.id}" aria-pressed="${String(x.id === f.subId)}">${x.name}</button>`)}</div>` : ''}`;
+  return h`<div class="cats">${cats.map((x) => h`<button data-a="pick-cat" data-id="${x.id}" aria-pressed="${String(x.id === f.categoryId)}">${catIcon(x)}<span>${x.name}</span></button>`)}${f.kind === 'mv' || (f.kind === 'tx' && !f.id && !f.newId) ? [['repay', '借金の返済', '💳'], ...(f.mt === 'pay' || W.hasDue() ? [['pay', 'あとで払う分', '⏳']] : [])].map(([v, l, ic]) => h`<button data-a="to-repay" data-v="${v}" aria-pressed="${String(f.mt === v)}"><span class="ico plain">${ic}</span><span>${l}</span></button>`) : ''}</div>${c?.genres?.length ? h`<div class="chips">${c.genres.map((g) => h`<button data-a="pick-genre" data-id="${g.id}" aria-pressed="${String(g.id === f.genreId)}">${g.name}</button>`)}</div>` : ''}${subs.length ? h`<div class="chips subs" role="group" aria-label="小カテゴリ">${subs.map((x) => h`<button data-a="pick-sub" data-id="${x.id}" aria-pressed="${String(x.id === f.subId)}">${x.name}</button>`)}</div>` : ''}`;
 }
 const recent = (k) => [...new Set(S.txs().slice(0, 1500).map((t) => t[k]).filter(Boolean))].slice(0, 60);
 // 記録に付く集計タグ。カテゴリから付いている分は、はじめから選ばれている
@@ -516,7 +516,7 @@ const markPicker = (f) => {
 const minus = (f) => /^[-−]/.test(f.expr) && (L.calc(f.expr) ?? -1) < 0;
 const taxBack = (f) => (f.categoryId === 'k16' ? h`<div class="field marks"><span>払った・還付</span><div class="chips" role="group" aria-label="払った・還付">${[['', '払った'], ['1', '還付（戻ってきた）']].map(([v, l]) => h`<button data-a="tax-back" data-v="${v}" aria-pressed="${String(minus(f) === !!v)}">${l}</button>`)}</div></div>` : '');
 // 実質の収入・支出か、お金が出入りしただけか。借入と返済は、いつも「出入りだけ」
-const flowPick = (f, real) => h`<div class="field marks"><span>区分</span><div class="chips" role="group" aria-label="区分">${[['', real], ['1', '出入りだけ']].map(([v, l]) => h`<button data-a="flow" data-v="${v}" aria-pressed="${String(!!f.flow === !!v)}">${l}</button>`)}</div></div>`;
+const flowPick = (f, real) => h`<div class="field marks"><span>区分</span><div class="chips" role="group" aria-label="区分">${[['', real], ['flow', '出入りだけ'], ...(f.kind === 'tx' ? [['due', 'あとで払う']] : [])].map(([v, l]) => h`<button data-a="flow" data-v="${v}" aria-pressed="${String((f.flow ? 'flow' : f.due ? 'due' : '') === v)}">${l}</button>`)}</div></div>${f.due ? h`<p class="sub" style="margin-top:8px">支払いの猶予など、まだ払っていない支出です。預金・現金は減らさず、「資産」の負債に残します。払ったら「あとで払う分」で記録します。</p>` : ''}`;
 const common = (f) => h`${catPicker(f)}${markPicker(f)}
   ${field('お店', h`<input data-f="place" value="${f.place}" list="places" placeholder="任意" autocomplete="off"><datalist id="places">${recent('place').map((p) => h`<option value="${p}">`)}</datalist>`)}${field('品目', h`<input data-f="item" value="${f.item}" list="items" placeholder="任意" autocomplete="off"><datalist id="items">${recent('item').map((p) => h`<option value="${p}">`)}</datalist>`)}`;
 
@@ -709,7 +709,12 @@ async function submit(next) {
     const base = { type: f.type, amount, categoryId: f.categoryId, genreId: f.genreId || null, subId: f.subId || null, own: f.own, off: f.off.filter((x) => catMarks(f).includes(x)), place: f.place.trim(), item: f.item.trim(), memo: f.memo.trim() };
     if (f.kind === 'tx') {
       if (!L.isDate(f.date)) return toast('日付を入力してください');
-      await S.save('tx', { ...base, id: f.id || f.newId, date: f.date, excluded: !!f.excluded, ...(f.refund ? { refund: f.refund } : f.flow && { flow: true }), createdAt: f.createdAt || Date.now(), ...(f.recurringId && { recurringId: f.recurringId }), ...(f.incomeId && { incomeId: f.incomeId }), ...(f.importId && { importId: f.importId }) });
+      const paid = f.id ? W.duePays(f.id) : [], due = f.due && !f.refund && !f.flow;
+      if (due && (amount <= 0 || f.excluded)) return toast(f.excluded ? '「あとで払う」の支出は、集計に含めてください' : '「あとで払う」の支出は、0より大きい金額にしてください');
+      if (paid.length && !due) return toast('支払いの記録があるので、「あとで払う」のままにしてください。変えるときは、先に履歴から支払いの記録を削除します');
+      if (paid.length && amount < paid.reduce((n, m) => n + m.amount, 0)) return toast('すでに払った額より少なくはできません');
+      if (paid.some((m) => m.date < f.date)) return toast('支払いの記録より後の日付にはできません');
+      await S.save('tx', { ...base, id: f.id || f.newId, date: f.date, excluded: !!f.excluded, ...(f.refund ? { refund: f.refund } : f.flow ? { flow: true } : f.due && { due: true }), createdAt: f.createdAt || Date.now(), ...(f.recurringId && { recurringId: f.recurringId }), ...(f.incomeId && { incomeId: f.incomeId }), ...(f.importId && { importId: f.importId }) });
       if (!f.id && !f.newId) { ui.period = L.periodOf(f.date); ui.year = L.yearOf(ui.period, firstMonth()); }
       toast(`${yen(amount)}を${f.id ? '更新' : '記録'}しました`);
       if (next) { openSheet(blankTx({ date: f.date, place: f.place, categoryId: f.categoryId })); render(); return; }
@@ -762,7 +767,7 @@ const actions = {
     if (on && !form.item) form.item = '還付'; else if (!on && form.item === '還付') form.item = '';
     drawSheet();
   },
-  flow: (d) => { form.flow = !!d.v; drawSheet(); },
+  flow: (d) => { form.flow = d.v === 'flow'; form.due = d.v === 'due'; drawSheet(); },
   refund: (d) => { form.refund = d.v; form.refundSet = true; drawSheet(); },
   'refund-all': () => {
     const list = S.refundTargets(), by = L.groupSum(list.map((t) => ({ ...t, excluded: false })), (t) => t.genreId);
@@ -842,7 +847,11 @@ const actions = {
   'pick-cat': (d) => { if (form.kind === 'mv') return openSheet({ ...(form.from || blankTx()), date: form.date, expr: form.expr, categoryId: d.id, genreId: null, subId: null, pad: false }); if (form.categoryId !== d.id) form.genreId = form.subId = null; form.categoryId = d.id; form.pad = false; autoRefund(form); drawSheet(); },
   'pick-genre': (d) => { form.genreId = form.genreId === d.id ? null : d.id; form.subId = null; autoRefund(form); drawSheet(); },
   'pick-sub': (d) => { form.subId = form.subId === d.id ? null : d.id; drawSheet(); },
-  'del-tx': async () => { const id = form.id; closeSheet(); await S.remove([id]); render(true); toast('削除しました', { label: '元に戻す', fn: async () => { await S.restoreDeleted([id]); render(true); } }); },
+  'del-tx': () => {
+    const pays = W.duePays(form.id), ids = [form.id, ...pays.flatMap((m) => [m.id, `fee-${m.id}`].filter((id) => S.record(id) && !S.record(id).deleted))];
+    const go = async () => { closeSheet(); await S.remove(ids); render(true); toast('削除しました', { label: '元に戻す', fn: async () => { await S.restoreDeleted(ids); render(true); } }); };
+    if (pays.length) confirmSheet('この支出を削除しますか？', `この支出の支払いなどの記録${pays.length}件と、その手数料も消えます。`, '削除する', go); else return go();
+  },
   'dup-tx': () => { const { id, createdAt, recurringId, importId, incomeId, refundSet, ...o } = form; openSheet({ ...o, refundSet: !!o.refund, date: today() }); toast('複製しました。内容を確認して保存してください'); },
   // カテゴリ
   'mk-toggle': (d) => {
@@ -947,7 +956,7 @@ const actions = {
   },
   'td-undo': async () => { const { fn } = ui.tidy.undo; ui.tidy.undo = null; await fn(); render(true); toast('元に戻しました'); },
 };
-const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, netButton, spanNav, periodNav, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, plTabs, blankTx, txRow, amountBox, padKeys, catPicker, flowPick, touch });
+const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, netButton, spanNav, periodNav, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, plTabs, blankTx, txRow, amountBox, padKeys, catPicker, flowPick, touch, editTx: (id) => actions.edit({ id }) });
 const B = bank({ ui, form: () => form, head, field, option, shell, toast, render, openSheet, closeSheet, confirmSheet, seg }, W);
 for (const M of [W, B]) { Object.assign(views, M.views); Object.assign(sheets, M.sheets); Object.assign(actions, M.actions); }
 Object.assign(W.submits, B.submits);
