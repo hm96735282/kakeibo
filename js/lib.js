@@ -274,7 +274,9 @@ export function dueDates(rule, until) {
   const out = [], end = rule.end && rule.end < until ? rule.end : until;
   if (!rule.active || !isDate(rule.start)) return out;
   const push = (d) => { if (d >= rule.start && d <= end) out.push(d); };
-  if (rule.freq === 'weekly') {
+  if (rule.freq === 'weekly' && rule.weekdays) { // 月曜〜金曜。祝日も含める
+    for (let d = rule.start; d <= end; d = addDays(d, 1)) if (weekday(d) % 6) push(d);
+  } else if (rule.freq === 'weekly') {
     let d = addDays(rule.start, (Number(rule.weekday) - weekday(rule.start) + 7) % 7);
     for (; d <= end; d = addDays(d, 7)) push(d);
   } else {

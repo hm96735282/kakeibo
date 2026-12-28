@@ -282,6 +282,7 @@ div.sumline{display:flex;align-items:center;justify-content:space-between;gap:12
 .sh-foot.wrap{flex-wrap:wrap}.sh-foot.wrap .btn{flex:1 1 40%}
 .ptable td small{display:block;font-size:.72rem;color:var(--ink2);white-space:normal}
 .all-top .picks{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}.btn.else{width:100%;margin:0 0 10px}
+.dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}.dates label{font-size:.82rem;color:var(--ink2);min-width:0}.dates input{display:block;width:100%;min-width:0;height:44px;margin-top:4px;padding:0 10px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--ink);font:inherit;font-size:16px;-webkit-appearance:none;appearance:none}.dates input::-webkit-date-and-time-value{text-align:left}
 @media(max-width:819px){.all-top{display:block}.all-top .picks{margin-top:8px}}
 .bulk{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.bulk summary{cursor:pointer;font-weight:600}.bulk .row input{flex:none}.cols b{color:var(--ink)}
 .dues-h{margin:18px 0 8px}.dues-h small{display:block;margin-top:2px;font-size:.78rem;font-weight:400;color:var(--ink2)}
