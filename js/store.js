@@ -100,7 +100,7 @@ const all = (kind) => [...recs.values()].filter((r) => r.kind === kind && !r.del
 const memo = (k, fn) => (cache[k] ??= fn());
 // 記録に付いたタグから、大（categoryId）・中（genreId）・小（subId）カテゴリを求める
 const view = () => memo('view', () => tagView(new Map(all('tag').map(({ id, ...t }) => [id, t]))));
-// 以前の「払い戻し済み」（done）は「払い戻しあり」として扱う
+// 以前の「払い戻し済み」（done）は「立替払い」として扱う
 const sorted = (t) => ({ ...t, ...(t.refund && { refund: 'wait' }), ...view().classify(t.tags), ...view().marksOf(t.tags, t.off) });
 export const txs = () => memo('tx', () => all('tx').map(sorted).sort((a, b) =>
   (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.createdAt || 0) - (a.createdAt || 0))));
@@ -194,7 +194,7 @@ async function change(raw) {
 // 記録に直接付けた集計タグは残し、カテゴリから付く分は新しいカテゴリに従う。
 // 記録ごとに移し先を選んだものだけは、記録のタグを付け替える。picks: 記録のID → [大, 中, 小カテゴリ]
 const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map(([id, path]) => { const { data } = recs.get(id); return { id, kind: 'tx', data: { ...data, tags: [...path.filter(Boolean), ...view().marksOf(data.tags).own] } }; });
-// これまでの出張の記録に「払い戻しあり」を付ける、1度だけの操作。済んだ印も一緒に書くので、受け渡したあとの端末でも繰り返さない
+// これまでの出張の記録に「立替払い」を付ける、1度だけの操作。済んだ印も一緒に書くので、受け渡したあとの端末でも繰り返さない
 const ONCE = 'setting-refundOnce', MADE_BEFORE = Date.parse('2026-12-28T06:00:00+09:00');
 export const refundTargets = () => (live(ONCE) ? [] : txs().filter((t) => !t.refund && refundByDefault(t) && (t.createdAt || 0) < MADE_BEFORE));
 export const markRefunds = (ids) => change([...ids.filter(live).map((id) => ({ id, kind: 'tx', data: { ...recs.get(id).data, refund: 'wait' } })), { id: ONCE, kind: 'setting', data: { value: true } }]);

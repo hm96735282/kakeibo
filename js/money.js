@@ -14,7 +14,7 @@
 //           払った { type: 'pay', assetId: 支出のID, amount: 元の額のうち払った分, part }  手数料は別の支出（fee-<ID>）にする
 //           払わないことにした { type: 'waive', assetId: 支出のID, amount }
 // due: true の支出は、まだ払っていない。預金・現金は減らさず、同じ額の負債（type: 'due'）にする
-// flow: true は「出入りだけ」（実質の収入・支出ではない）の印。借りた・返したは、印がなくても出入りだけ
+// flow: true は、実収入・実支出に入れない印（以前の画面で「出入りだけ」としたもの。今の画面では付けない）
 // opening の付いた資産・借金は、前からあったもの。登録しても、預金・現金は動かない
 import { addMonths, dueDates, periodRange } from './lib.js';
 
@@ -44,7 +44,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, 
     // cash: 預金・現金の増減, inc・exp: 収入と支出, adv: 立替中の増減, gain: 損益, adj: 合わせた分, open: あとから登録した分
     const e = { date, kind, r, cash: 0, inc: 0, exp: 0, adv: 0, gain: 0, adj: 0, open: 0 }, a = items.get(r.assetId), it = s.items.get(r.assetId);
     if (kind === 'tx' && r.due) { e.exp = r.amount; s.items.set(r.id, { id: r.id, type: 'due', left: r.amount }); }
-    else if (kind === 'tx') { e.cash = -r.amount; if (r.refund) e.adv = r.amount; else e.exp = r.amount; } // 払い戻しありは、支出ではなく立替中の資産
+    else if (kind === 'tx') { e.cash = -r.amount; if (r.refund) e.adv = r.amount; else e.exp = r.amount; } // 立替払い（refund）は、支出ではなく立替中の資産
     else if (kind === 'income') { e.cash = e.inc = r.amount; }
     else if (kind === 'refund') { const back = Math.min(Math.max(0, s.advance), r.amount); e.cash = r.amount; e.adv = -back; e.adj = r.amount - back; } // 立替中より多く戻った分は、記録し忘れとみなす
     else if (kind === 'open') {
@@ -95,8 +95,8 @@ export function sums(log, start, end) {
 }
 
 // 期間の収支を、2つの基準で出すための内訳。
-//   cash: 預金・現金の増減 = 実質の収支（まだ払っていない支出を除く） + 印の付いた分 + 借入 − 返済 − あとで払う分の支払い + ほかの出し入れ（others）
-//   net:  純資産の増減     = 実質の収支 + 印の付いた分 + 損益 + 合わせた分 + 前からある分の登録
+//   cash: 預金・現金の増減 = 実収支（まだ払っていない支出を除く） + 印の付いた分 + 借入 − 返済 − 未払い分の支払い + ほかの出し入れ（others）
+//   net:  純資産の増減     = 実収支 + 印の付いた分 + 損益 + 合わせた分 + 前からある分の登録
 export function statement(log, start, end) {
   const s = { incomes: [], expenses: [], loans: [], repaid: [], paid: [], others: new Map(), gains: [], ...sums(log, start, end) };
   for (const e of log) {

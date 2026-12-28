@@ -10,24 +10,24 @@ const signed = (n) => `${n < 0 ? '−' : n ? '+' : ''}¥${Math.abs(n).toLocaleSt
 const md = (d) => `${Number(d.slice(5, 7))}月${Number(d.slice(8))}日`;
 const ymd = (d) => `${d.slice(0, 4)}年${md(d)}`;
 const sum = (a) => a.reduce((x, y) => x + y, 0);
-// はじめからある収入の種類。ほかの種類は本人が足す（store.js の sources）
+// はじめからある収入のカテゴリ。ほかの種類は本人が足す（store.js の sources）
 const INCOMES = [['salary', '💼', '給与'], ['bonus', '🎁', '賞与'], ['dividend', '📈', '配当・分配金'], ['interest', '🏦', '利息'], ['benefit', '📮', '給付']];
 const isPay = (type) => type === 'salary' || type === 'bonus';
 const ACCT = { nisa: 'NISA', tokutei: '特定口座' };
 const FORMS = ['定期預金', '債券', '人に貸したお金', 'そのほか'];
 
 export function wealth(x) {
-  const { ui, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, netButton, spanNav, periodNav, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, plTabs, amountBox, padKeys, catPicker, flowPick, touch } = x;
+  const { ui, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, plTabs, amountBox, padKeys, touch } = x;
   const form = () => x.form();
   const payers = () => [...new Set([...S.incomes()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((t) => t.payer).filter(Boolean))].slice(0, 30);
   const types = () => [...INCOMES, ...S.sources().map((t) => [t.id, t.icon, t.name])];
-  const incType = (k) => { if (k === 'borrow') return { icon: '💳', name: '借入' }; const t = types().find((v) => v[0] === k); return t ? { icon: t[1], name: t[2] } : { icon: '💰', name: 'そのほか' }; };
+  const incType = (k) => {  const t = types().find((v) => v[0] === k); return t ? { icon: t[1], name: t[2] } : { icon: '💰', name: 'そのほか' }; };
   const rate = () => S.setting('rate', M.RATE);
   // まだ払っていない支出も、借金と同じように ID で引けるようにする
   const dueOf = (id) => { const t = S.record(id); if (!t || t.deleted || t.kind !== 'tx' || !t.data.due) return undefined; const c = S.describe(t.data); return { id, type: 'due', name: `${t.data.item || t.data.place || S.node(c.subId || c.genreId || c.categoryId)?.name || '支出'}（${mlabel(t.data.date.slice(0, 7))}）`, date: t.data.date, amount: t.data.amount, tags: t.data.tags }; };
   const asset = (id) => S.assets().find((a) => a.id === id) || dueOf(id);
   const duePays = (id) => S.moves().filter((m) => m.assetId === id);
-  const dueText = (t) => (item(t.id)?.left === 0 ? 'あとで払う（済み）' : 'あとで払う');
+  const dueText = (t) => (item(t.id)?.left === 0 ? '未払い（済み）' : '未払い');
   const FROM = { repay: 'debt', pay: 'due', waive: 'due', back: 'deposit', sell: 'stock' };
   const label = (a) => (a.type === 'stock' ? `${a.name}（${ACCT[a.acct]}）` : a.name);
   const FAR = '9999-12-31';
@@ -37,43 +37,49 @@ export function wealth(x) {
 
   // ---------- 収支 ----------
   const payersOf = (list, type) => { const by = L.groupSum(list.filter((t) => t.type === type && t.payer), (t) => t.payer); return by.length ? h`<span class="s wrap">${by.slice(0, 4).map((g) => (by.length > 1 ? `${g.key} ${yen(g.sum)}` : g.key)).join('、')}${by.length > 4 ? 'など' : ''}</span>` : ''; };
-  const lentNote = (r) => { const l = L.inRange(S.txs(), r).filter((t) => t.refund && !t.excluded); return l.length ? h`<p class="sub num" style="margin-top:8px">このほかに払い戻しありの支出 ${yen(L.spent(l))}（${l.length}件）。会社から戻る「立替中」の資産になるので、純資産は減りません。</p>` : ''; };
+  const lentNote = (r) => { const l = L.inRange(S.txs(), r).filter((t) => t.refund && !t.excluded); return l.length ? h`<p class="sub num" style="margin-top:8px">このほかに立替払い ${yen(L.spent(l))}（${l.length}件）。戻る予定のお金として「資産」の「立替中」に入ります。</p>` : ''; };
   // 収支。cash は預金・現金の増減、net は純資産の増減を合計にする
-  const OTHERS = { deposit: ['🏦', '定期預金などに預けた・貸した'], back: ['🏦', '預けた・貸したお金が戻った'], buy: ['📈', '株を買った'], sell: ['📈', '株を売った'], lent: ['🏢', '立替で払った（払い戻しあり）'], refund: ['🏢', '立替が戻った'], set: ['👛', '実際の額に合わせた分'] };
-  const result = (r, basis = 'cash') => {
-    const s = M.statement(S.money(FAR).log, r.start, r.end), of = (l) => sum(l.map((t) => t.amount)), cash = basis === 'cash', keep = (l) => l.filter((t) => (cash ? !t.due : !t.flow)), real = s.real + (cash ? s.unpaid : 0);
-    const incomes = [...keep(s.incomes), ...(cash ? s.loans.map((a) => ({ type: 'borrow', amount: a.amount, payer: asset(a.assetId || a.id)?.lender || asset(a.assetId || a.id)?.name, flow: true })) : [])], expenses = keep(s.expenses), repaid = cash ? s.repaid : [], paid = cash ? s.paid : [];
-    return { ...s, basis, incomes, expenses, repaid, paid, real, income: of(incomes), expense: of(expenses) + of(repaid) + of(paid), others: cash ? [...s.others] : [], flow: s.cash - real, has: s.incomes.length > 0 || s.loans.length > 0 || (!cash && s.gains.length > 0), total: cash ? s.cash : s.net };
+  const OTHERS = { deposit: ['🏦', '定期預金などの預け入れ'], back: ['🏦', '定期預金などの引き出し'], buy: ['📈', '株を買った'], sell: ['📈', '株を売った'], lent: ['🏢', '立替払い'], refund: ['🏢', '立替の戻り'], set: ['👛', '実際の額に合わせた分'] };
+  const result = (r, basis = ui.basis || 'cash') => {
+    const s = M.statement(S.money(FAR).log, r.start, r.end), of = (l) => sum(l.map((t) => t.amount)), cash = basis === 'cash', keep = (l) => l.filter((t) => !t.flow && !(cash && t.due)), real = s.real + (cash ? s.unpaid : 0);
+    const incomes = keep(s.incomes), expenses = keep(s.expenses), repaid = cash ? s.repaid : [], paid = cash ? s.paid : [];
+    // 実収入・実支出のほかに、預金・現金が動いたもの。まとめた名前は付けず、それぞれの名前で並べる
+    const names = (l) => [...new Set(l.map((t) => asset(t.assetId || t.id)?.name).filter(Boolean))].slice(0, 4).join('、'), ex = (ic, name, v, sub = '') => ({ ic, name, v, sub }), marks = (l) => of(l.filter((t) => t.flow)), other = (k) => ex(...OTHERS[k], s.others.get(k) || 0), neg = (k) => ex(...OTHERS[k], -(s.others.get(k) || 0));
+    const pack = (l) => (cash ? l.filter((e) => e.v) : []), ins = pack([ex('💳', '借入', of(s.loans), names(s.loans)), other('back'), other('refund'), ex('🔁', '実収入に入れない記録', marks(s.incomes))]);
+    const outs = pack([ex('💳', '返済', of(repaid), names(repaid)), neg('deposit'), neg('lent'), ex('⏳', '未払い分の支払い', of(paid), names(paid)), ex('🔁', '実支出に入れない記録', marks(s.expenses))]);
+    const total = (l) => sum(l.map((e) => e.v)), got = of(incomes), spentReal = of(expenses);
+    return { ...s, basis, incomes, expenses, real, got, spentReal, ins, outs, rest: pack(['buy', 'sell', 'set'].map(other)), income: got + total(ins), expense: spentReal + total(outs), has: s.incomes.length > 0 || s.loans.length > 0 || (!cash && s.gains.length > 0), total: cash ? s.cash : s.net };
   };
   const line = (t, v, s = '', cls = '') => h`<div class="row ${cls}"><span class="mid"><span class="t wrap">${t}</span>${s && h`<span class="s wrap">${s}</span>`}</span><span class="amt num">${v}</span></div>`;
-  const bars = (p) => { const m = Math.max(p.income, p.expense, 1), one = (cls, name, v) => h`<div class="${cls}"><p><span class="k">${name}</span><b class="num">${yen(v)}</b></p><i style="width:${Math.max(0, (v / m) * 100)}%"></i></div>`; return h`<div class="cmp">${one('in', '収入', p.income)}${one('out', '支出', p.expense)}</div>`; };
+  const bars = (p) => { const m = Math.max(p.income, p.expense, 1), one = (cls, name, v) => h`<div class="${cls}"><p><span class="k">${name}</span><b class="num">${yen(v)}</b></p><i style="width:${Math.max(0, (v / m) * 100)}%"></i></div>`; return h`<div class="cmp">${one('in', p.basis === 'cash' ? '収入' : '実収入', p.income)}${one('out', p.basis === 'cash' ? '支出' : '実支出', p.expense)}</div>`; };
   // 合計の内訳。純資産のほうは、資産の画面の「理由」にも使う
-  const netRows = (p) => h`${line('実質の収支', signed(p.real), '出入りだけの分を除いた、収入 − 支出')}${p.gain ? line('そのほかの損益', signed(p.gain), '株式の値動きや、払わないことにした分など') : ''}${p.marked ? line('「出入りだけ」の印を付けた記録', signed(p.marked), '相手の資産や借金を登録していないので、純資産も増減します') : ''}${p.adj ? line('実際の額に合わせた分', signed(p.adj), '記録し忘れなど。立替より多く戻った分も含む') : ''}${p.open ? line('前からある資産と借金の登録', signed(p.open)) : ''}`;
-  const basisSeg = () => h`<div class="seg" role="group" aria-label="収支の基準">${[['cash', '現金・預金基準'], ['net', '貸借対照表基準']].map(([v, l]) => h`<button data-a="basis" data-v="${v}" aria-pressed="${String((ui.basis || 'cash') === v)}">${l}</button>`)}</div>`;
-  const unpaidNote = (p) => (p.unpaid ? h`<p class="sub num" style="margin-top:8px">このほかに、まだ払っていない支出（あとで払う） ${yen(p.unpaid)}。預金・現金は減っていません。</p>` : '');
+  const netRows = (p) => h`${line('実収入 − 実支出', signed(p.real))}${p.gain ? line('そのほかの損益', signed(p.gain), '株式の値動きや、払わないことにした分など') : ''}${p.marked ? line('実収支に入れない記録', signed(p.marked), '相手の資産や借金を登録していないので、純資産も増減します') : ''}${p.adj ? line('実際の額に合わせた分', signed(p.adj), '記録し忘れなど。立替より多く戻った分も含む') : ''}${p.open ? line('前からある資産と借金の登録', signed(p.open)) : ''}`;
+  const BASIS = { cash: '立替払い、借入、返済、預け入れなども数えます。未払いは、払うまで数えません。', net: '実収入と実支出に、株式の値動きなどを足したものです。未払いも数え、立替払いや借入、返済などは数えません。' };
+  const unpaidNote = (p) => (p.unpaid ? h`<p class="sub num" style="margin-top:8px">このほかに、未払いの支出 ${yen(p.unpaid)}。預金・現金は減っていません。</p>` : '');
   // 収入の記録がない期間は、赤字とは表示せず、支出だけを出す
-  // shown を渡すと、収入の記録がないときに、その支出（払い戻しありを含むかは画面の設定どおり）を出す
-  const hero = (name, p, r, shown) => {
-    if (!p.has) { const v = sum(p.expenses.filter((t) => !t.flow).map((t) => t.amount)), back = p.expense - v; return h`<section class="card hero"><p class="sub">${name}の支出${shown && ui.noRefund ? '（払い戻しありを除く）' : ''}</p><p class="big num">${yen(shown ? shown.sum : v)}</p>${shown ? shown.note : lentNote(r)}${back ? h`<p class="sub num">このほかに、借金の返済など出入りだけの支出 ${yen(back)}</p>` : ''}${p.basis === 'cash' && !shown ? unpaidNote(p) : ''}<p class="sub">収入の記録はまだありません。入れると、収支を計算します。</p></section>`; }
+  // 収入がないときは、支出の合計だけを出す
+  const hero = (name, p, r) => {
+    if (!p.has) return h`<section class="card hero"><p class="sub">${name}の${p.basis === 'cash' ? '支出' : '実支出'}</p><p class="big num">${yen(p.expense)}</p>${p.outs.length ? h`<p class="sub num">うち${p.outs.map((e) => `${e.name} ${yen(e.v)}`).join('、')}</p>` : ''}${p.basis === 'cash' ? unpaidNote(p) : lentNote(r)}<p class="sub">収入の記録はまだありません。入れると、収支を計算します。</p></section>`;
     const cash = p.basis === 'cash', at = (d) => S.money(d)[cash ? 'cash' : 'net'], from = at(L.addDays(r.start, -1));
-    return h`<section class="card hero"><p class="sub">${name}の収支（${cash ? '預金・現金' : '純資産'}の増減）</p><p class="big num">${signed(p.total)}</p><p class="sub num">${cash ? '預金・現金' : '純資産'} ${yen(from)} → ${yen(at(r.end))}</p>
-      ${cash ? (p.flow ? h`<div class="rows split">${line('実質の収支', signed(p.real), '出入りだけの分を除いた、収入 − 支出')}${line('出入りだけの分', signed(p.flow), '借入や返済、預け入れ、立替、あとで払う分の支払いなど')}</div>` : '') : h`<div class="rows split">${netRows(p)}</div>`}${bars(p)}${cash ? unpaidNote(p) : lentNote(r)}</section>`;
+    return h`<section class="card hero"><p class="sub">${name}の${cash ? '現金収支' : '実収支'}（${cash ? '預金・現金' : '純資産'}の増減）</p><p class="big num">${signed(p.total)}</p><p class="sub num">${cash ? '預金・現金' : '純資産'} ${yen(from)} → ${yen(at(r.end))}</p>
+      ${cash ? (p.ins.length || p.outs.length || p.rest.length ? h`<div class="rows split">${line('実収入 − 実支出', signed(p.real))}${p.ins.map((e) => line(e.name, signed(e.v)))}${p.outs.map((e) => line(e.name, signed(-e.v)))}${p.rest.map((e) => line(e.name, signed(e.v)))}</div>` : '') : h`<div class="rows split">${netRows(p)}</div>`}${bars(p)}${cash ? unpaidNote(p) : lentNote(r)}</section>`;
   };
   const gainName = (e) => { const a = asset(e.r.assetId); return a ? label(a) : ''; };
   const gainWhy = (e) => (e.kind === 'value' ? `年末の時価に直した分　${yen(e.was)} → ${yen(e.book)}` : e.kind === 'sell' ? `${md(e.date)}に売った分` : e.kind === 'waive' ? `${md(e.date)}に、払わないことにした分` : e.kind === 'pay' ? `${md(e.date)}に、元の額より多く払った分` : e.kind === 'back' ? `${md(e.date)}に、預けた額より少なく戻った分` : `${md(e.date)}の返済で減った、これから払う利息など`);
   const views = {
     pl() {
       const yearly = ui.span === 'year', r = yearly ? L.yearRange(ui.year, firstMonth()) : L.periodRange(ui.period), basis = ui.basis || 'cash', p = result(r, basis), name = yearly ? yearName(ui.year) : `${Number(ui.period.slice(5))}月`;
-      const by = [false, true].flatMap((flow) => L.groupSum(p.incomes.filter((t) => !!t.flow === flow), (t) => t.type).map((g) => ({ ...g, flow }))), cats = L.groupSum(p.expenses.filter((t) => !t.flow), (t) => t.categoryId), pos = L.positiveSum(cats);
-      const row = (ic, name, v, s = '', pct = '') => h`<div class="row"><span class="ico plain">${ic}</span><span class="mid"><span class="t wrap">${name}</span>${s}</span><span class="amt num">${v}${pct && h`<small>${pct}</small>`}</span></div>`, flowTag = h`<span class="s">出入りだけ</span>`;
-      const marked = p.expenses.filter((t) => t.flow), debts = [...L.groupSum(p.repaid, (t) => t.assetId).map((g) => [g, '💳', '借金の返済']), ...L.groupSum(p.paid, (t) => t.assetId).map((g) => [g, '⏳', 'あとで払う分の支払い'])];
-      const ms = (yearly ? L.yearMonths(ui.year, firstMonth()) : Array.from({ length: 12 }, (_, i) => L.addMonths(ui.period, i - 11))).map((ym) => { const q = result(L.periodRange(ym), basis); return { label: `${Number(ym.slice(5))}月`, a: q.income, b: q.expense, tip: `${mlabel(ym)}\n収入 ${yen(q.income)}\n支出 ${yen(q.expense)}${q.has ? `\n収支 ${signed(q.total)}\n実質の収支 ${signed(q.real)}` : '\n収入の記録なし'}` }; });
-      return h`${head('収支')}${plTabs('pl')}${basisSeg()}${spanNav()}${hero(name, p, r)}
-        <div class="grid2"><div><section class="card"><header><h2 class="in"><span class="k">収入</span></h2><b class="num">${yen(p.income)}</b></header>${by.length ? h`<div class="rows">${by.map((g) => row(incType(g.key).icon, incType(g.key).name, yen(g.sum), h`${payersOf(p.incomes.filter((t) => !!t.flow === g.flow), g.key)}${g.flow ? flowTag : ''}`, `${L.percent(g.sum, p.income).toFixed(1)}%`))}</div>` : h`<p class="sub">この期間の収入の記録はありません。</p><button class="btn sm" style="margin-top:10px" data-a="kind" data-v="income">収入を入力</button>`}</section>
-        ${p.others.length ? h`<section class="card"><header><h2>そのほかの出し入れ</h2><b class="num">${signed(sum(p.others.map(([, v]) => v)))}</b></header><div class="rows">${p.others.map(([k, v]) => row(...OTHERS[k], signed(v)))}</div><p class="sub" style="margin-top:10px">お金の置き場所が変わるだけなので、収入にも支出にも入れず、預金・現金の増減として数えます。</p></section>` : ''}
+      const by = L.groupSum(p.incomes, (t) => t.type), cats = L.groupSum(p.expenses, (t) => t.categoryId), pos = L.positiveSum(cats);
+      const row = (ic, name, v, s = '', pct = '') => h`<div class="row"><span class="ico plain">${ic}</span><span class="mid"><span class="t wrap">${name}</span>${s}</span><span class="amt num">${v}${pct && h`<small>${pct}</small>`}</span></div>`;
+      // 実収入（実支出）の小計のあとに、借入や返済などを並べる
+      const extra = (name, v, list) => (list.length ? h`${line(name, yen(v), '', 'tot')}${list.map((e) => row(e.ic, e.name, yen(e.v), e.sub ? h`<span class="s wrap">${e.sub}</span>` : ''))}` : '');
+      const ms = (yearly ? L.yearMonths(ui.year, firstMonth()) : Array.from({ length: 12 }, (_, i) => L.addMonths(ui.period, i - 11))).map((ym) => { const q = result(L.periodRange(ym), basis); return { label: `${Number(ym.slice(5))}月`, a: q.income, b: q.expense, tip: `${mlabel(ym)}\n収入 ${yen(q.income)}\n支出 ${yen(q.expense)}${q.has ? `\n収支 ${signed(q.total)}${basis === 'cash' ? `\n実収入 − 実支出 ${signed(q.real)}` : ''}` : '\n収入の記録なし'}` }; });
+      return h`${head('収支')}${plTabs('pl')}${viewSeg()}<p class="sub" style="margin:-2px 4px 12px">${BASIS[basis]}</p>${spanNav()}${hero(name, p, r)}
+        <div class="grid2"><div><section class="card"><header><h2 class="in"><span class="k">${basis === 'cash' ? '収入' : '実収入'}</span></h2><b class="num">${yen(p.income)}</b></header>${by.length || p.ins.length ? h`<div class="rows">${by.map((g) => row(incType(g.key).icon, incType(g.key).name, yen(g.sum), payersOf(p.incomes, g.key), `${L.percent(g.sum, p.got).toFixed(1)}%`))}${extra('実収入', p.got, p.ins)}</div>` : h`<p class="sub">この期間の収入の記録はありません。</p><button class="btn sm" style="margin-top:10px" data-a="kind" data-v="income">収入を入力</button>`}</section>
+        ${p.rest.length ? h`<section class="card"><header><h2>${p.rest.some((e) => e.ic === '📈') ? '株式' : '預金・現金の調整'}</h2><b class="num">${signed(sum(p.rest.map((e) => e.v)))}</b></header><div class="rows">${p.rest.map((e) => row(e.ic, e.name, signed(e.v)))}</div><p class="sub" style="margin-top:10px">収入にも支出にも入れず、預金・現金の増減として数えます。</p></section>` : ''}
         ${basis === 'cash' || !p.gains.length ? '' : h`<section class="card"><header><h2>そのほかの損益</h2><b class="num">${signed(p.gain)}</b></header><div class="rows">${p.gains.map((e) => line(gainName(e), signed(e.gain), gainWhy(e)))}</div>${p.gains.some((e) => e.kind === 'value') ? h`<p class="sub" style="margin-top:10px">年末の時価は、見込みの税金を引いた額で計算しています。</p>` : ''}</section>`}</div>
-        <div><section class="card"><header><h2 class="out"><span class="k">支出</span></h2><b class="num">${yen(p.expense)}</b></header>${cats.length || p.expense ? h`<div class="rows">${cats.map((g) => catBar(g, pos, 'pl-cat'))}${debts.map(([g, ic, l]) => row(ic, l, yen(g.sum), h`<span class="s wrap">${asset(g.key)?.name}</span>${flowTag}`))}${marked.length ? row('🔁', '「出入りだけ」の印を付けた支出', yen(sum(marked.map((t) => t.amount)))) : ''}</div>` : h`<p class="sub">この期間の支出はありません。</p>`}</section></div></div>
-        <section class="card"><header><h2>月ごとの収入と支出</h2></header><div class="legend"><span class="k in">収入</span><span class="k out">支出</span></div>${pairs(ms)}</section>`;
+        <div><section class="card"><header><h2 class="out"><span class="k">${basis === 'cash' ? '支出' : '実支出'}</span></h2><b class="num">${yen(p.expense)}</b></header>${cats.length || p.expense ? h`<div class="rows">${cats.map((g) => catBar(g, pos, 'pl-cat'))}${extra('実支出', p.spentReal, p.outs)}</div>` : h`<p class="sub">この期間の支出はありません。</p>`}</section></div></div>
+        <section class="card"><header><h2>月ごとの${basis === 'cash' ? '収入と支出' : '実収入と実支出'}</h2></header><div class="legend"><span class="k in">${basis === 'cash' ? '収入' : '実収入'}</span><span class="k out">${basis === 'cash' ? '支出' : '実支出'}</span></div>${pairs(ms)}</section>`;
     },
     assets() {
       const st = S.start();
@@ -87,8 +93,8 @@ export function wealth(x) {
       return h`${head('資産')}${valueCard()}${periodNav()}${S.assets().length ? '' : h`<section class="card"><h2>借金や定期預金、株式を登録する</h2><p class="sub" style="margin:6px 0 12px">今あるものも、借りた日・預けた日・買った日の日付で入れてください。</p><div class="btns"><button class="btn sm" data-a="mv" data-v="borrow">借金</button><button class="btn sm" data-a="mv" data-v="lend">定期預金・債権</button><button class="btn sm" data-a="mv" data-v="buy">株式・投資信託</button></div></section>`}
         <div class="grid2"><div><section class="card hero"><p class="sub">純資産（資産から負債を引いた、自分の分）</p><p class="big num">${yen(s.net)}</p><p class="sub">${first ? `${ymd(st.date)}の0円から計算しています` : `先月末より ${signed(s.net - prev.net)}`}</p>${s.cash < 0 ? h`<p class="sub" style="margin-top:8px">${ymd(st.date)}の0円から計算しています。過去の収入を入れ終わるまでは、マイナスになります。</p>` : ''}${boxes(s)}</section>
         <section class="card"><header><h2>${m}月に純資産が${s.net === was ? '変わらなかった' : s.net > was ? '増えた' : '減った'}理由</h2></header><div class="rows">${line(first ? `${ymd(st.date)}の始まり` : `${Number(L.addMonths(ui.period, -1).slice(5))}月末の純資産`, yen(was))}${netRows(t)}${line(cur ? '今の純資産' : `${m}月末の純資産`, yen(s.net), '', 'tot')}</div><p class="sub" style="margin-top:12px">借入、返済、定期預金の出し入れ、株式の購入は、お金の置き場所が変わるだけなので、純資産は増減しません。</p></section></div>
-        <div><section class="card"><header><h2 class="asset"><span class="k">資産（持っているもの）</span></h2><b class="num">${yen(s.assets)}</b></header><div class="rows">${row('cash', '預金・現金', s.cash, '自動で計算', diff(s.cash, prev.cash))}${row('deposits', '定期預金・債権', s.deposit, n('deposit').length ? `${n('deposit').length}件` : '定期預金、債券、人に貸したお金', diff(s.deposit, prev.deposit))}${row('stocks', '株式・投資信託', s.stock, !stocks.length ? 'NISAと特定口座' : priced && sum(stocks.map((i) => i.tax)) ? `年末の時価 ${yen(sum(stocks.map((i) => i.price)))} − 見込みの税金 ${yen(sum(stocks.map((i) => i.tax)))}` : `${stocks.length}件。年末の時価か、買った額`, diff(s.stock, prev.stock))}${row('advance', '立替中', s.advance, '会社から戻る予定の支出。自動で計算', diff(s.advance, prev.advance))}</div><p class="sub" style="margin-top:12px">預けた、株を買った、立替が戻ったなどは、それぞれの行を押して記録します。借入は「収入」、返済は「支出」の入力から記録します。</p></section>
-        <section class="card"><header><h2 class="debt"><span class="k">負債（これから払うもの）</span></h2><b class="num">${yen(s.debt)}</b></header>${debts.length ? h`<div class="rows">${debts.map((i) => { const a = asset(i.id); return h`<button class="row" data-a="debt" data-id="${a.id}"><span class="mid"><span class="t">${a.name}</span><span class="s wrap">${a.monthly ? `毎月${dayName(a.day)}に${yen(a.monthly)}ずつ、自動で減ります` : a.lender || '返したときに記録します'}</span></span><span class="amt num">${yen(i.left)}${prev.items.has(a.id) ? diff(i.left, prev.items.get(a.id).left) : ''}</span></button>`; })}</div>` : dues.length ? '' : h`<p class="sub">登録した借金はありません。</p>`}${dues.length ? h`<div class="rows">${dues.map((i) => { const a = asset(i.id); return h`<button class="row" data-a="due" data-id="${a.id}"><span class="mid"><span class="t">${a.name}</span><span class="s">あとで払う分</span></span><span class="amt num">${yen(i.left)}</span></button>`; })}</div>` : ''}<button class="btn sm" style="margin-top:14px" data-a="mv" data-v="borrow">借金を登録する</button></section></div></div>
+        <div><section class="card"><header><h2 class="asset"><span class="k">資産（持っているもの）</span></h2><b class="num">${yen(s.assets)}</b></header><div class="rows">${row('cash', '預金・現金', s.cash, '自動で計算', diff(s.cash, prev.cash))}${row('deposits', '定期預金・債権', s.deposit, n('deposit').length ? `${n('deposit').length}件` : '定期預金、債券、人に貸したお金', diff(s.deposit, prev.deposit))}${row('stocks', '株式・投資信託', s.stock, !stocks.length ? 'NISAと特定口座' : priced && sum(stocks.map((i) => i.tax)) ? `年末の時価 ${yen(sum(stocks.map((i) => i.price)))} − 見込みの税金 ${yen(sum(stocks.map((i) => i.tax)))}` : `${stocks.length}件。年末の時価か、買った額`, diff(s.stock, prev.stock))}${row('advance', '立替中', s.advance, '会社から戻る予定の支出。自動で計算', diff(s.advance, prev.advance))}</div><p class="sub" style="margin-top:12px">借入、定期預金の引き出し、立替の戻りは「収入」、返済、預け入れ、立替払いは「支出」の「区分」から記録します。株式の売買は、株式の行を押して記録します。</p></section>
+        <section class="card"><header><h2 class="debt"><span class="k">負債（これから払うもの）</span></h2><b class="num">${yen(s.debt)}</b></header>${debts.length ? h`<div class="rows">${debts.map((i) => { const a = asset(i.id); return h`<button class="row" data-a="debt" data-id="${a.id}"><span class="mid"><span class="t">${a.name}</span><span class="s wrap">${a.monthly ? `毎月${dayName(a.day)}に${yen(a.monthly)}ずつ、自動で減ります` : a.lender || '返したときに記録します'}</span></span><span class="amt num">${yen(i.left)}${prev.items.has(a.id) ? diff(i.left, prev.items.get(a.id).left) : ''}</span></button>`; })}</div>` : dues.length ? '' : h`<p class="sub">登録した借金はありません。</p>`}${dues.length ? h`<div class="rows">${dues.map((i) => { const a = asset(i.id); return h`<button class="row" data-a="due" data-id="${a.id}"><span class="mid"><span class="t">${a.name}</span><span class="s">未払い</span></span><span class="amt num">${yen(i.left)}</span></button>`; })}</div>` : ''}<button class="btn sm" style="margin-top:14px" data-a="mv" data-v="borrow">借金を登録する</button></section></div></div>
         <section class="card"><header><h2>純資産の推移</h2></header><div class="legend"><span class="k asset">資産</span><span class="k debt">負債</span><span class="k net-k">純資産（線）</span></div>${worth(pts)}</section>`;
     },
   };
@@ -127,20 +133,22 @@ export function wealth(x) {
   // excluded を付け、支出の合計には入らないようにする
   function entries() {
     const log = new Map(S.money(FAR).log.map((e) => [e.r.id, e])), out = [], g = (v, name = '損益') => (v ? `${name} ${signed(v)}` : '');
-    for (const t of S.incomes()) { const c = incType(t.type), a = t.stockId && asset(t.stockId); out.push({ ...t, entry: 'income', icon: c.icon, title: c.name, sub: [t.payer, a && label(a), t.flow && '出入りだけ', t.memo], value: `+${yen(t.amount)}`, act: 'income-edit' }); }
+    for (const t of S.incomes()) { const c = incType(t.type), a = t.stockId && asset(t.stockId); out.push({ ...t, entry: 'income', icon: c.icon, title: c.name, sub: [t.payer, a && label(a), t.flow && '実収入に入れない', t.memo], value: `+${yen(t.amount)}`, act: 'income-edit' }); }
     for (const a of S.assets()) {
       if (a.type === 'stock' && !a.opening) continue;
-      const v = a.type === 'stock' ? a.opening.book : a.amount, name = a.opening ? { debt: '前からの借金', deposit: '前から預けていたお金', stock: '前から持っていた株' }[a.type] : { debt: '借入', deposit: '預けた・貸した' }[a.type], bor = a.type === 'debt' && !a.opening;
-      out.push({ ...a, entry: 'move', ...(bor && { side: 'income', flow: true }), icon: { debt: '💳', deposit: '🏦', stock: '📈' }[a.type], title: name, sub: [label(a), a.lender !== a.name && a.lender, bor && '出入りだけ'], value: `${bor ? '+' : ''}${yen(v)}`, act: 'asset-edit' });
+      const v = a.type === 'stock' ? a.opening.book : a.amount, name = a.opening ? { debt: '前からの借金', deposit: '前から預けていたお金', stock: '前から持っていた株' }[a.type] : { debt: '借入', deposit: a.form === FORMS[0] ? '定期預金の預け入れ' : '預けた・貸した' }[a.type], bor = a.type === 'debt' && !a.opening, dep = a.type === 'deposit' && !a.opening;
+      out.push({ ...a, entry: 'move', ...((bor || dep) && { side: bor ? 'income' : 'tx', flow: true, sumName: bor ? '借入' : '預け入れ' }), icon: { debt: '💳', deposit: '🏦', stock: '📈' }[a.type], title: name, sub: [label(a), a.lender !== a.name && a.lender], value: `${bor ? '+' : ''}${yen(v)}`, act: 'asset-edit' });
     }
     for (const m of S.moves()) {
       const a = asset(m.assetId), e = log.get(m.id); if (!['set', 'refund'].includes(m.type) && !a) continue;
-      const [ic, title] = { more: ['💳', '追加の借入'], repay: ['💳', '借金の返済'], pay: ['⏳', 'あとで払う分の支払い'], waive: ['⏳', '払わないことにした分'], back: ['🏦', '戻ってきた'], buy: ['📈', '株を買った'], sell: ['📈', '株を売った'], value: ['📈', '年末の時価'], set: ['👛', '実際の額に合わせた'], refund: ['🏢', '立替が戻った'] }[m.type];
-      out.push({ ...m, entry: 'move', ...(['repay', 'pay'].includes(m.type) && { side: 'tx', flow: true, amount: e?.paid ?? m.amount }), ...(m.type === 'more' && { side: 'income', flow: true }), icon: ic, title, sub: [a && label(a), m.auto && '自動で記録', ['repay', 'pay', 'more'].includes(m.type) && '出入りだけ', m.memo], value: yen(m.type === 'repay' && e?.paid !== undefined ? e.paid : m.amount), note: m.type === 'back' ? (e?.interest ? g(e.interest, '利息') : g(e?.gain)) : ['set', 'refund'].includes(m.type) ? g(e?.adj, m.type === 'set' ? '差' : '立替より多い分') : g(e?.gain), act: m.type === 'value' ? 'values' : 'move-edit' });
+      const [ic, title] = { more: ['💳', '追加の借入'], repay: ['💳', '返済'], pay: ['⏳', '未払い分の支払い'], waive: ['⏳', '払わないことにした分'], back: ['🏦', a?.form === FORMS[0] ? '定期預金の引き出し' : '戻ってきた'], buy: ['📈', '株を買った'], sell: ['📈', '株を売った'], value: ['📈', '年末の時価'], set: ['👛', '実際の額に合わせた'], refund: ['🏢', '立替の戻り'] }[m.type];
+      out.push({ ...m, entry: 'move', ...(['repay', 'pay'].includes(m.type) && { side: 'tx', flow: true, sumName: m.type === 'pay' ? '未払い分の支払い' : '返済', amount: e?.paid ?? m.amount }), ...(m.type === 'more' && { side: 'income', flow: true, sumName: '借入' }), ...(m.type === 'refund' && { side: 'income', flow: true, sumName: '立替の戻り' }), ...(m.type === 'back' && { side: 'income', flow: true, sumName: '引き出し', moved: m.amount - (e?.interest || 0) }), icon: ic, title, sub: [a && label(a), m.auto && '自動で記録', m.memo], value: yen(m.type === 'repay' && e?.paid !== undefined ? e.paid : m.amount), note: m.type === 'back' ? (e?.interest ? g(e.interest, '利息') : g(e?.gain)) : ['set', 'refund'].includes(m.type) ? g(e?.adj, m.type === 'set' ? '差' : '立替より多い分') : g(e?.gain), act: m.type === 'value' ? 'values' : 'move-edit' });
     }
     return out.map((e) => ({ ...e, excluded: true, marks: [], sub: e.sub.filter(Boolean).join('・') })).sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.createdAt || 0) - (a.createdAt || 0)));
   }
   const entryRow = (e, date) => h`<button class="row" data-a="${e.act}" data-id="${e.id}" data-y="${e.date.slice(0, 4)}"><span class="ico plain">${e.icon}</span><span class="mid"><span class="t">${e.title}</span><span class="s">${[date && fulldate(e.date), e.sub].filter(Boolean).join('・')}</span></span><span class="amt num ${e.entry === 'income' ? 'plus' : 'moved'}">${e.value}${e.note && h`<small>${e.note}</small>`}</span></button>`;
+  // 借金や預け先の名前
+  const entryName = (e) => { const a = asset(e.assetId || e.id); return a ? label(a) : e.title; };
   const entrySlim = (e) => h`<button class="slim" data-a="${e.act}" data-id="${e.id}" data-y="${e.date.slice(0, 4)}"><span class="d num">${Number(e.date.slice(8))}日</span><span class="e plain">${e.icon}</span><span class="x">${e.sub || e.title}${e.sub && h`<small>${e.title}</small>`}</span><span class="amt num ${e.entry === 'income' ? 'plus' : 'moved'}">${e.value}${e.note && h`<small>${e.note}</small>`}</span></button>`;
 
   // ---------- 入力シート ----------
@@ -193,53 +201,63 @@ export function wealth(x) {
   // 毎月の返済を自動で記録する借金の、その月の分。手で入れたときは同じIDに上書きし、二重にしない
   const monthly = (f) => { const a = asset(f.assetId), id = a && L.isDate(f.date) && M.payId(a, f.date.slice(0, 7)), t = id && S.record(id); return t && !t.deleted ? t.data : null; };
   const mv = {
-    refund: (f) => h`${money(f, 'amount', '戻ってきた額', '会社などから戻ったお金')}${dateField(f)}${field('メモ', memoInput(f.memo || ''))}${out(f)}${note('「払い戻しあり」の支出が戻ってきたときに記録します。資産の「立替中」が減り、預金・現金が増えます。収入には入りません。')}`,
+    refund: (f) => h`${line('立替中の額', yen(before(f, true)), '', 'flat')}${field('メモ', memoInput(f.memo || ''))}${out(f)}${note('立替払いにした支出のお金が、会社などから戻ったときに記録します。「立替中」が減り、預金・現金が増えます。実収入には入りません。')}`,
     borrow: (f) => h`${field('借入元', h`<input data-f="lender" value="${f.lender || ''}" placeholder="例: みほん銀行" autocomplete="off">`)}${field('名前', h`<input data-f="name" value="${f.name || ''}" placeholder="任意。例: 引っ越しのローン" autocomplete="off">`)}${f.got === undefined ? '' : money(f, 'interest', '利息の合計', '任意。残りに足し、同じ額を支出に記録します')}${money(f, 'monthly', '毎月の返済額', '任意。入れると、毎月の返済を自動で記録します')}${dayField(f)}${f.id && !f.planned ? field('返済の記録を始める日', h`<input type="date" data-f="start" value="${f.start || ''}">`) : ''}
-      ${note(f.opening ? '前からある借金として登録したものです。登録したときの預金・現金と収支は変わっていません。' : f.got !== undefined ? '金額は、通帳に入金された額です。預金・現金は、この額だけ増えます。' : '金額は、利息も含めてこれから払う合計です。預金・現金と借金が同じ額だけ増え、現金・預金基準の収支では、「出入りだけ」の収入になります。')}${f.id ? note(f.planned ? '毎月の返済額や返済日を変えると、これからの返済に反映します。' : '毎月の返済額を入れると、「返済の記録を始める日」からの返済を自動で記録します。空なら明日からです。すでに支出に記録した返済があるときは、その後の日にしてください。') : ''}`,
+      ${note(f.opening ? '前からある借金として登録したものです。登録したときの預金・現金と収支は変わっていません。' : f.got !== undefined ? '金額は、通帳に入金された額です。預金・現金は、この額だけ増えます。' : '金額は、利息も含めてこれから払う合計です。預金・現金と借金が同じ額だけ増え、収支では、給与などの実収入とは分けて、「借入」として出します。')}${f.id ? note(f.planned ? '毎月の返済額や返済日を変えると、これからの返済に反映します。' : '毎月の返済額を入れると、「返済の記録を始める日」からの返済を自動で記録します。空なら明日からです。すでに支出に記録した返済があるときは、その後の日にしてください。') : ''}`,
     more: (f) => h`${field('どの借金', h`<span>${label(asset(f.assetId))}</span>`)}${money(f, 'amount', '追加で借りた額')}${dateField(f)}${note('同じ借金の残りと、預金・現金が増えます。奨学金のように、何回かに分けて受け取る借入に使います。')}`,
     repay(f) {
       if (!open('debt').length && !f.id) return none('登録した借金がありません。借りたときに「収入」の「借入」で記録すると、ここで返済を選べます。', 'borrow', '借入を入力');
       const a = asset(f.assetId), auto = !!a?.monthly && !f.id, was = auto && !f.part && monthly(f);
       return h`${which(f, open('debt'), 'どの借金')}${auto ? pick(f, 'part', [['', '毎月の返済'], ['extra', '繰り上げ返済']]) : ''}${was?.auto ? note(`${md(was.date)}に自動で記録した${yen(was.amount)}を、この金額と日付に置き換えます。`) : auto && !f.part ? note('この月の自動の返済の代わりに記録します。二重にはなりません。') : ''}
-        ${!auto || f.part ? money(f, 'left', '返したあとの残り', '任意。利息が減って、残りの合計が変わったときだけ') : ''}${out(f)}${note('預金・現金と借金の残りが減ります。現金・預金基準の収支では、「出入りだけ」の支出になります。購入のときに支出へ入れた利息も含む額なので、利息を別に記録する必要はありません。')}`;
+        ${!auto || f.part ? money(f, 'left', '返したあとの残り', '任意。利息が減って、残りの合計が変わったときだけ') : ''}${out(f)}${note('預金・現金と借金の残りが減ります。収支では、実支出とは分けて、「返済」として出します。購入のときに支出へ入れた利息も含む額なので、利息を別に記録する必要はありません。')}`;
     },
     pay(f) {
-      if (!open('due').length && !f.id) return h`<p style="margin:20px 0 12px">まだ払っていない支出はありません。支出の「区分」で「あとで払う」を選ぶと、ここに出ます。</p>`;
+      if (!open('due').length && !f.id) return h`<p style="margin:20px 0 12px">まだ払っていない支出はありません。支出の「区分」で「未払い」を選ぶと、ここに出ます。</p>`;
       return h`${which(f, open('due'), 'どの分')}${pick(f, 'part', [['', '残りを全部払った'], ['some', '一部だけ払った']])}${line('まだ払っていない額', yen(before(f)?.left || 0), '', 'flat')}${f.part ? money(f, 'fee', 'このうち手数料・加算額', '任意。なければ空のまま') : ''}${out(f)}
         ${note(f.part ? '手数料を除いた分だけ、まだ払っていない額が減ります。' : '金額には、手数料や加算額も含めて実際に払った額を入れます。まだ払っていない額を超えた分を、手数料として分けます。')}${note('手数料は、元の支出と同じカテゴリの、払った日の支出に記録します。')}`;
     },
-    waive: (f) => h`${which(f, open('due'), 'どの分')}${line('払わないことにする額', yen(f.id ? num(f.amount) : before(f)?.left || 0), '', 'flat')}${dateField(f)}${note('追納の期限が過ぎたときなどに使います。負債から外し、貸借対照表基準の収支ではその分を戻します。預金・現金は変わりません。')}`,
-    lend: (f) => h`${field('種類', h`<select data-f="form">${FORMS.map((v) => option(v, v, f.form))}</select>`)}${money(f, 'amount', f.opening ? '預けた額・貸した額' : '金額')}${field('名前', h`<input data-f="name" value="${f.name || ''}" placeholder="例: みほん銀行の定期預金" autocomplete="off">`)}${f.opening && !f.id ? '' : dateField(f, 'date', f.opening ? '登録した日' : '日付')}${dateField(f, 'due', '戻る予定日')}${note(f.opening ? '登録しても、預金・現金と収支は変わりません。' : '預金・現金から移ります。収入にも支出にも入りません。')}${note('戻る予定日は任意です。入れると、ホームの「これからの予定」に出します。')}`,
-    back: (f) => (open('deposit').length || f.id ? h`${which(f, open('deposit'), 'どれ')}${pick(f, 'part', [['', '全部戻った'], ['some', '一部だけ']])}${line('預けた額の残り', yen(before(f)?.left || 0), '', 'flat')}${money(f, 'amount', '戻ってきた額', '税金を引いた後の、受け取った額')}${dateField(f)}${out(f)}${note(f.part ? '一部だけのときは、残りを減らすだけです。利息や損失は、全部戻ったときに計算します。' : '差額だけを、戻ってきた日の収入に入れます。少なく戻ったときは損失になります。')}` : none('預けたり貸したりしているお金がありません。', 'lend', '預けたものを登録する')),
+    waive: (f) => h`${which(f, open('due'), 'どの分')}${line('払わないことにする額', yen(f.id ? num(f.amount) : before(f)?.left || 0), '', 'flat')}${dateField(f)}${note('追納の期限が過ぎたときなどに使います。負債から外し、実収支ではその分を戻します。預金・現金は変わりません。')}`,
+    lend: (f) => h`${field('種類', h`<select data-f="form">${FORMS.map((v) => option(v, v, f.form))}</select>`)}${field('名前', h`<input data-f="name" value="${f.name || ''}" placeholder="例: みほん銀行の定期預金" autocomplete="off">`)}${dateField(f, 'due', '戻る予定日')}${note(f.opening ? '登録しても、預金・現金と収支は変わりません。' : '預金・現金から移します。収支では、実支出とは分けて、「預け入れ」として出します。')}${note('戻る予定日は任意です。入れると、ホームの「これからの予定」に出します。')}`,
+    back: (f) => (open('deposit').length || f.id ? h`${which(f, open('deposit'), 'どれ')}${pick(f, 'part', [['', '全部引き出した'], ['some', '一部だけ']])}${line('預けた額の残り', yen(before(f)?.left || 0), '', 'flat')}${out(f)}${note('金額には、税金を引いた後の、受け取った額を入れます。')}${note(f.part ? '一部だけのときは、残りを減らすだけです。利息や損失は、全部戻ったときに計算します。' : '預けた額との差は、「利息」として実収入に入れます。預けた額より少ないときは損失になります。')}` : none('預けているお金がありません。', 'lend', '預け入れを入力')),
     buy: (f) => h`${f.id && !f.opening ? field('銘柄', h`<span>${label(asset(f.assetId))}</span>`) : h`${field('銘柄', h`<input data-f="name" value="${f.name || ''}" list="stocks" placeholder="銘柄や商品の名前" autocomplete="off"><datalist id="stocks">${[...new Set(S.assets().filter((a) => a.type === 'stock').map((a) => a.name))].map((v) => h`<option value="${v}">`)}</datalist>`)}<p class="sub" style="margin-top:12px">口座の種類（必須。税金の見込みに使います）</p>${pick(f, 'acct', Object.entries(ACCT))}`}${money(f, 'amount', '買った額', '手数料も含めて払った額')}${f.opening ? money(f, 'price', '昨年末の時価', '任意。今年買ったものや、分からないときは空のまま') : ''}${f.opening ? '' : dateField(f)}${out(f)}${note(f.opening ? '年末の時価を入れるまでは、この額を資産に載せます。登録しても、預金・現金と収支は変わりません。' : '同じ銘柄と口座をすでに持っていれば、買い足しになります。収入にも支出にも入りません。')}${f.acct === 'tokutei' ? note(`年末の時価から、利益の${rate()}%を見込みの税金として引きます。`) : f.acct === 'nisa' ? note('NISAは利益に税金がかからないので、見込みの税金は引きません。') : ''}`,
     sell: (f) => (open('stock').length || f.id ? h`${which(f, open('stock'), '銘柄')}${pick(f, 'part', [['', '全部'], ['some', '一部だけ']])}${line('帳簿の額', yen(before(f)?.book || 0), '前の年末に資産へ載せた額か、買った額', 'flat')}${f.part ? h`${money(f, 'held', '持っていた数')}${money(f, 'sold', '売った数')}` : ''}${money(f, 'amount', '売った額', '手数料を引いた額')}${money(f, 'tax', '引かれた税金', asset(f.assetId)?.acct === 'nisa' ? 'NISAは0円' : '税率から自動で計算。実際の額に直せます')}${dateField(f)}${out(f)}${note(`差額だけを、売った日の利益か損失に入れます。${f.part ? '帳簿の額と買った額は、売った数の割合で分けます。' : ''}`)}` : none('持っている株式や投資信託がありません。', 'buy', '買ったものを登録する')),
   };
-  const mvTitle = (f) => (f.id ? `${f.opening ? '前からあるもの' : { borrow: '借金', more: '追加の借入', repay: '返済', pay: '支払い', waive: '払わないことにした記録', lend: '預けた・貸したお金', back: '戻ってきた記録', buy: '買った記録', sell: '売った記録', refund: '立替が戻った記録' }[f.mt]}を編集` : { borrow: '入力', more: '追加の借入を記録', repay: '入力', pay: '入力', waive: '払わないことにする', lend: '預けた・貸したお金を記録', back: '戻ってきたお金を記録', buy: '買った株を記録', sell: '売った株を記録', refund: '戻った立替を記録' }[f.mt]);
-  // 収入の種類。支出のカテゴリと同じ並べ方にし、借入もここから選ぶ
-  const typePicker = (cur, isNew) => h`<div class="cats" role="group" aria-label="収入の種類">${[...types(), ...(cur === 'borrow' || types().some(([v]) => v === cur) ? [] : [[cur, '💰', 'そのほか']]), ...(isNew ? [['borrow', '💳', '借入']] : [])].map(([v, ic, l]) => h`<button data-a="inc-type" data-v="${v}" aria-pressed="${String(v === cur)}"><span class="ico plain">${ic}</span><span>${l}</span></button>`)}</div>`;
-  const INC_NOTE = { salary: '税金や社会保険料が引かれる前の、総支給額を入れます。引かれた分は「支出」に記録します。', dividend: '税金が引かれる前の額を入れます。引かれた税金は「支出」に記録します。', benefit: '税金の還付は、「支出」の「税金・社会保険料」で「還付」を選んで記録します。', interest: '普通預金の利息などを入れます。定期預金の利息は、「資産」で戻ってきた額を記録すると自動で入ります。' };
+  const mvTitle = (f) => (f.id ? `${f.opening ? '前からあるもの' : { borrow: '借金', more: '追加の借入', repay: '返済', pay: '支払い', waive: '払わないことにした記録', lend: '預けた・貸したお金', back: '戻ってきた記録', buy: '買った記録', sell: '売った記録', refund: '立替の戻り' }[f.mt]}を編集` : { borrow: '入力', more: '追加の借入を記録', repay: '入力', pay: '入力', waive: '払わないことにする', lend: '入力', back: '入力', buy: '買った株を記録', sell: '売った株を記録', refund: '入力' }[f.mt]);
+  // 区分。はじめは実支出・実収入で、ほかを選ぶと、それに合わせた欄に変わる
+  // 立替払いと未払いは支出の印（refund と due）、借入や返済などは資産の動き（mv）として記録する
+  const SPLIT = { tx: [['real', '実支出'], ['lent', '立替払い'], ['repay', '借金の返済'], ['lend', '定期預金の預け入れ'], ['due', '未払い'], ['pay', '未払い分の支払い']], income: [['real', '実収入'], ['borrow', '借入'], ['back', '定期預金の引き出し'], ['refund', '立替の戻り']] };
+  const sideOf = (f) => (f.kind === 'mv' ? (SPLIT.income.some(([v]) => v === f.mt) ? 'income' : 'tx') : f.kind), splitOf = (f) => (f.kind === 'mv' ? f.mt : f.refund ? 'lent' : f.flow ? 'flow' : f.due ? 'due' : 'real');
+  const SPLIT_NOTE = { lent: '会社などから戻る予定の支出です。実支出の合計や分析には入れず、「資産」の「立替中」に入ります。戻ったら「収入」の「立替の戻り」で記録します。', due: '支払いの猶予など、まだ払っていない支出です。預金・現金は減らさず、「資産」の負債に残します。払ったら「未払い分の支払い」で記録します。' };
+  function splitPick(f) {
+    const side = sideOf(f), cur = splitOf(f), saved = f.id || f.newId, own = ['real', 'lent', 'due'];
+    // 保存済みの記録は、記録の形が同じものどうしでだけ変えられる。「入れない」は、以前の画面で印を付けた記録にだけ出す
+    const list = [...SPLIT[side].filter(([v]) => (saved ? own.includes(v) : v !== 'pay' || cur === 'pay' || open('due').length)), ...(f.flow || f.wasFlow ? [['flow', side === 'income' ? '実収入に入れない' : '実支出に入れない']] : [])];
+    return list.length > 1 ? h`<div class="field marks split-pick"><span>区分</span><div class="chips" role="group" aria-label="区分">${list.map(([v, l]) => h`<button data-a="split" data-v="${v}" aria-pressed="${String(v === cur)}">${l}</button>`)}</div></div>${f.kind === 'tx' && SPLIT_NOTE[cur] ? note(SPLIT_NOTE[cur]) : ''}` : '';
+  }
+  const typePicker = (cur) => h`<div class="cats" role="group" aria-label="収入のカテゴリ">${[...types(), ...(types().some(([v]) => v === cur) ? [] : [[cur, '💰', 'そのほか']])].map(([v, ic, l]) => h`<button data-a="inc-type" data-v="${v}" aria-pressed="${String(v === cur)}"><span class="ico plain">${ic}</span><span>${l}</span></button>`)}</div>`;
+  const INC_NOTE = { salary: '税金や社会保険料が引かれる前の、総支給額を入れます。引かれた分は「支出」に記録します。', dividend: '税金が引かれる前の額を入れます。引かれた税金は「支出」に記録します。', benefit: '税金の還付は、「支出」の「税金・社会保険料」で「還付」を選んで記録します。', interest: '普通預金の利息などを入れます。定期預金の利息は、「定期預金の引き出し」を記録すると自動で分かれます。' };
   INC_NOTE.bonus = INC_NOTE.salary;
   const sheets = {
     income(f) {
-      return shell(f.id ? '収入を編集' : '入力', h`${f.id ? '' : kindSeg('income')}${amountBox(f)}${dateField(f)}${typePicker(f.type, !f.id)}
+      return shell(f.id ? '収入を編集' : '入力', h`${f.id ? '' : kindSeg('income')}${amountBox(f)}${dateField(f)}${splitPick(f)}${typePicker(f.type)}
         ${field('支払元', h`<input data-f="payer" value="${f.payer || ''}" list="payers" placeholder="任意。例: 勤務先の名前" autocomplete="off"><datalist id="payers">${payers().map((v) => h`<option value="${v}">`)}</datalist>`)}
-        ${flowPick(f, '実質の収入')}${field('メモ', memoInput(f.memo || ''))}${INC_NOTE[f.type] ? note(INC_NOTE[f.type]) : ''}`,
+        ${field('メモ', memoInput(f.memo || ''))}${INC_NOTE[f.type] ? note(INC_NOTE[f.type]) : ''}`,
       f.pad ? padKeys() : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="inc-del">削除</button>` : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`);
     },
-    // 収入の種類を足す・直す
+    // 収入のカテゴリを足す・直す
     sources() {
       const row = (ic, name, s) => h`<span class="ico plain">${ic}</span><span class="mid"><span class="t">${name}</span>${s ? h`<span class="s">${s}</span>` : ''}</span>`, list = S.sources();
-      return shell('収入の種類', h`<div class="rows" style="margin-top:8px">${INCOMES.map(([, ic, l]) => h`<div class="row">${row(ic, l, 'はじめからある種類')}</div>`)}${list.map((t) => h`<button class="row" data-a="source-edit" data-id="${t.id}">${row(t.icon, t.name, '押すと編集・削除')}</button>`)}</div>`, h`<div class="sh-foot"><button class="btn pri" data-a="source">種類を追加</button></div>`, '');
+      return shell('収入のカテゴリ', h`<div class="rows" style="margin-top:8px">${INCOMES.map(([, ic, l]) => h`<div class="row">${row(ic, l, 'はじめからある種類')}</div>`)}${list.map((t) => h`<button class="row" data-a="source-edit" data-id="${t.id}">${row(t.icon, t.name, '押すと編集・削除')}</button>`)}</div>`, h`<div class="sh-foot"><button class="btn pri" data-a="source">カテゴリを追加</button></div>`, '');
     },
     source(f) {
-      return shell(f.id ? '収入の種類を編集' : '収入の種類を追加', h`${field('名前', h`<input data-f="name" value="${f.name}" placeholder="例: フリマの売上" autocomplete="off">`)}${field('アイコン', h`<input data-f="icon" value="${f.icon}" placeholder="絵文字を1つ" autocomplete="off">`)}
+      return shell(f.id ? '収入のカテゴリを編集' : '収入のカテゴリを追加', h`${field('名前', h`<input data-f="name" value="${f.name}" placeholder="例: フリマの売上" autocomplete="off">`)}${field('アイコン', h`<input data-f="icon" value="${f.icon}" placeholder="絵文字を1つ" autocomplete="off">`)}
 `,
       h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="source-del">削除</button>` : ''}<button class="btn" data-a="source-back">戻る</button><button class="btn pri" data-a="submit">保存</button></div>`, '');
     },
     mv(f) {
       const from = FROM[f.mt], can = f.id || !from || open(from).length, two = f.expr !== undefined;
-      // 借入は収入、返済は支出の入力と、同じ並びにする
-      const top = two && h`${f.id ? '' : kindSeg(f.mt === 'borrow' ? 'income' : 'tx')}${amountBox(f)}${dateField(f, 'date', f.opening ? '登録した日' : '日付')}${f.id ? '' : f.mt === 'borrow' ? typePicker('borrow', true) : catPicker(f)}`;
+      // 金額、日付、区分の位置は、支出や収入の入力と同じにする
+      const top = two && h`${f.id ? '' : kindSeg(sideOf(f))}${amountBox(f)}${dateField(f, 'date', f.opening ? '登録した日' : '日付')}${f.id ? '' : splitPick(f)}`;
       return shell(mvTitle(f), h`${top}${mv[f.mt](f)}`, f.pad ? padKeys() : can ? foot(f) : '', can ? '保存' : '');
     },
     values(f) { return shell(`${f.year}年末の時価`, h`<p class="sub" style="margin:10px 0">${f.year}年12月31日の時価を、証券会社の書類を見て入れます。12月31日の記録として、さかのぼって計算し直します。</p>${f.years.length > 1 ? field('年', h`<select data-f="year" data-redraw>${f.years.map((y) => option(String(y), `${y}年末`, String(f.year)))}</select>`) : ''}<div class="vals">${f.rows.map((r, i) => h`<div class="val"><label class="field money"><span><b>${r.name}</b><small>${ACCT[r.acct]}・買った額 ${yen(r.cost)}</small></span><input data-v="${i}" value="${r.price}" inputmode="numeric" autocomplete="off" aria-label="${r.name}の時価"></label><div class="vt">${valueText(r)}</div></div>`)}</div>${out(f)}${note('別の銘柄の損失と相殺して税金が減る分は計算に入れないので、見込みの税金は多めに出ることがあります。')}`, h`<div class="sh-foot"><button class="btn pri" data-a="submit">この時価に直す</button></div>`, ''); },
@@ -249,21 +267,21 @@ export function wealth(x) {
   };
   const bigNum = (l, v) => h`<p class="sub" style="margin-top:10px">${l}</p><p class="num" style="font-size:1.9rem;font-weight:700">${yen(v)}</p>`;
   const btns = (...b) => h`<div class="btns" style="margin-top:18px">${b}</div>`;
-  const MOVED = { income: '収入', tx: '支出', debt: '借入', deposit: '預けた・貸した', more: '追加の借入', repay: '借金の返済', pay: 'あとで払う分の支払い', back: '預けたお金が戻った', buy: '株を買った', sell: '株を売った', refund: '立替が戻った', set: '実際の額に合わせた分' };
+  const MOVED = { income: '収入', tx: '支出', debt: '借入', deposit: '定期預金などの預け入れ', more: '追加の借入', repay: '返済', pay: '未払い分の支払い', back: '定期預金などの引き出し', buy: '株を買った', sell: '株を売った', refund: '立替の戻り', set: '実際の額に合わせた分' };
   const details = {
     cash() {
       const st = S.start(), first = `${today().slice(0, 7)}-01`, prev = S.money(L.addDays(first, -1)), s = now(), by = new Map();
       for (const e of s.log) if (e.date >= first && e.cash) { const k = e.kind === 'open' ? e.r.type : e.kind; by.set(k, (by.get(k) || 0) + e.cash); }
       return ['預金・現金', h`${bigNum('今の額', s.cash)}<h2 style="margin:18px 0 6px">${Number(first.slice(5, 7))}月の動き</h2><div class="rows">${line(prev.started ? `${Number(L.addDays(first, -1).slice(5, 7))}月末` : `${ymd(st.date)}の始まり`, yen(prev.started ? prev.cash : st.cash))}${Object.keys(MOVED).filter((k) => by.has(k)).map((k) => line(MOVED[k], signed(by.get(k)), k === 'tx' ? '会社の立替も含む。集計に含めない記録は除く' : ''))}</div>${note(`${ymd(st.date)}の0円から、すべての記録で計算しています。カードで払った分は、使った日に引いています。そのため、まだ引き落とされていない分だけ、通帳の残高より少なく見えます。`)}`];
     },
-    deposits() { const list = open('deposit'); return ['定期預金・債権', h`${bigNum('合計（預けた額の残り）', now().deposit)}<div class="rows" style="margin-top:8px">${list.map((a) => h`<button class="row" data-a="asset-edit" data-id="${a.id}"><span class="mid"><span class="t">${a.name}</span><span class="s wrap">${a.form}${a.due ? `・戻る予定 ${ymd(a.due)}` : ''}</span></span><span class="amt num">${yen(item(a.id).left)}</span></button>`)}</div>${btns(h`<button class="btn" data-a="mv" data-v="lend">預けた・貸した</button>`, list.length ? h`<button class="btn" data-a="mv" data-v="back">戻ってきた</button>` : '')}`]; },
+    deposits() { const list = open('deposit'); return ['定期預金・債権', h`${bigNum('合計（預けた額の残り）', now().deposit)}<div class="rows" style="margin-top:8px">${list.map((a) => h`<button class="row" data-a="asset-edit" data-id="${a.id}"><span class="mid"><span class="t">${a.name}</span><span class="s wrap">${a.form}${a.due ? `・戻る予定 ${ymd(a.due)}` : ''}</span></span><span class="amt num">${yen(item(a.id).left)}</span></button>`)}</div>${btns(h`<button class="btn" data-a="mv" data-v="lend">預け入れ</button>`, list.length ? h`<button class="btn" data-a="mv" data-v="back">引き出し</button>` : '')}`]; },
     stocks() {
       const list = open('stock');
       return ['株式・投資信託', h`${bigNum('資産に載せている額', now().stock)}<div class="rows" style="margin-top:8px">${list.map((a) => { const i = item(a.id); return h`<button class="row stock" data-a="asset-edit" data-id="${a.id}"><span class="top"><b>${a.name}</b><span class="tagx">${ACCT[a.acct]}</span></span><span class="s">買った額 ${yen(i.cost)}</span>${i.price ? tri([[`${i.valued.slice(0, 4)}年末の時価`, yen(i.price)], ['見込みの税金', yen(i.tax ? -i.tax : 0)], [i.book === i.price - i.tax ? '差し引いた額' : '差し引いた額（その後の買い足しも含む）', yen(i.book)]]) : tri([['いま載せている額', yen(i.book)]])}</button>`; })}</div>${btns(h`<button class="btn" data-a="mv" data-v="buy">買った</button>`, list.length ? h`<button class="btn" data-a="mv" data-v="sell">売った</button><button class="btn" data-a="values">年末の時価</button>` : '')}<div class="sumline" style="margin-top:14px"><span>見込みの税率</span><b class="num">${rate()}%</b><button class="btn sm" data-a="rate">変える</button></div>${note('買った年の年末までは、買った額のままです。年末の時価は翌年の2月から入れられます。12月31日にさかのぼって時価へ直し、差をその年の損益に入れます。')}`];
     },
     advance() {
       const list = S.txs().filter((t) => t.refund && !t.excluded && t.date <= today()).slice(0, 12), v = now().advance;
-      return ['立替中', h`${bigNum('会社から戻る予定の額', v)}${v > 0 ? h`<button class="btn pri" style="margin-top:14px" data-a="refund-back">戻ってきた</button>` : ''}<h2 style="margin:20px 0 6px">「払い戻しあり」の最近の支出</h2>${list.length ? h`<div class="rows">${list.map((t) => x.txRow(t, true))}</div>` : h`<p class="sub">まだありません。</p>`}${note('支出の入力で「払い戻しあり」を選ぶと増え、「戻ってきた」を記録すると減ります。')}`];
+      return ['立替中', h`${bigNum('会社から戻る予定の額', v)}${v > 0 ? h`<button class="btn pri" style="margin-top:14px" data-a="refund-back">立替の戻りを入力</button>` : ''}<h2 style="margin:20px 0 6px">最近の立替払い</h2>${list.length ? h`<div class="rows">${list.map((t) => x.txRow(t, true))}</div>` : h`<p class="sub">まだありません。</p>`}${note('支出の「区分」で「立替払い」を選ぶと増え、「立替の戻り」を記録すると減ります。')}`];
     },
     due(f) {
       const a = asset(f.id), left = item(f.id)?.left || 0, list = duePays(f.id).sort((q, r) => (q.date < r.date ? 1 : -1));
@@ -380,7 +398,7 @@ export function wealth(x) {
   // ---------- 操作 ----------
   const text = (v) => (v === null || v === undefined ? '' : typeof v === 'number' ? v.toLocaleString('ja-JP') : String(v));
   // 借りた・返したは、支出や収入と同じ金額の欄（expr）を使う
-  const blank = (mt, o = {}) => ({ kind: 'mv', mt, amount: '', date: today(), name: '', day: today().slice(8).replace(/^0/, ''), form: FORMS[0], part: '', opening: '', acct: '', assetId: FROM[mt] && !o.assetId ? open(FROM[mt])[0]?.id : undefined, ...(['borrow', 'repay', 'pay'].includes(mt) && { expr: String(num(o.amount) ?? ''), pad: touch && !o.id && !o.expr }), ...o });
+  const blank = (mt, o = {}) => ({ kind: 'mv', mt, amount: '', date: today(), name: '', day: today().slice(8).replace(/^0/, ''), form: FORMS[0], part: '', opening: '', acct: '', assetId: FROM[mt] && !o.assetId ? open(FROM[mt])[0]?.id : undefined, ...(['borrow', 'repay', 'pay', 'lend', 'back', 'refund'].includes(mt) && { expr: String(num(o.amount) ?? ''), pad: touch && !o.id && !o.expr && num(o.amount) === null }), ...o });
   const detail = (of) => (d) => openSheet({ kind: 'detail', of, id: d.id });
   const valueRows = (year) => S.held(year).filter((i) => asset(i.id)).map((i) => { const v = S.record(M.valueId(i.id, year)), on = v && !v.deleted; return { ...asset(i.id), cost: i.cost, book: i.book, year, price: on ? text(v.data.amount) : '', ...(on && { rate: v.data.rate }) }; });
   // 年末に株を持っていて、時価を入れられる年（新しい順）
@@ -396,14 +414,20 @@ export function wealth(x) {
   const actions = {
     basis: (d) => { ui.basis = d.v; render(true); },
     kind: (d) => { const k = keep(); openSheet(d.v === 'tx' ? x.blankTx({ ...k, pad: touch && !k.expr }) : incomeForm(k)); },
-    'inc-type': (d) => { const f = form(); if (d.v === 'borrow') { if (f.kind !== 'mv') openSheet(blank('borrow', { ...keep(), lender: f.payer || '' })); return; } if (f.kind === 'mv') return openSheet(incomeForm({ ...keep(), type: d.v, payer: f.lender || '' })); f.type = d.v; f.pad = false; drawSheet(); },
-    'to-repay': (d) => { const f = form(); if (f.kind === 'tx') openSheet(blank(d.v, { ...keep(), from: f })); else if (f.mt !== d.v) openSheet(blank(d.v, { ...keep(), from: f.from })); },
+    'inc-type': (d) => { const f = form(); f.type = d.v; f.pad = false; drawSheet(); },
+    // 区分を変えても、入れた金額・日付と、元の画面で選んだカテゴリなどは残す
+    split: (d) => {
+      const f = form(), v = d.v, side = sideOf(f), from = f.kind === 'mv' ? f.from : f, mark = { refund: v === 'lent' ? 'wait' : '', due: v === 'due', flow: v === 'flow', wasFlow: !!(from?.flow || from?.wasFlow), refundSet: true, refundAuto: false };
+      if (!['real', 'lent', 'due', 'flow'].includes(v)) { if (f.mt !== v) openSheet(blank(v, { ...keep(), from, ...(v === 'borrow' && { lender: from?.payer || '' }) })); return; }
+      if (f.kind !== 'mv') { Object.assign(f, mark, { pad: false }); return drawSheet(); }
+      openSheet({ ...(from || (side === 'tx' ? x.blankTx() : incomeForm())), ...keep(), ...(side === 'tx' && mark), pad: touch && !f.expr });
+    },
     'income-edit': (d) => { const t = S.incomes().find((i) => i.id === d.id); if (t) openSheet({ kind: 'income', ...t, expr: String(t.amount) }); },
     sources: () => openSheet({ kind: 'sources' }),
     source: () => openSheet({ kind: 'source', name: '', icon: '💰' }),
     'source-edit': (d) => { const t = S.sources().find((v) => v.id === d.id); if (t) openSheet({ kind: 'source', id: t.id, name: t.name, icon: t.icon }); },
     'source-back': () => openSheet({ kind: 'sources' }),
-    'source-del': async () => { const f = form(), n = S.incomes().filter((t) => t.type === f.id).length; if (n) return toast(`この種類の収入が${n}件あるので、削除できません`); await S.remove([f.id]); render(true); toast('削除しました'); openSheet({ kind: 'sources' }); },
+    'source-del': async () => { const f = form(), n = S.incomes().filter((t) => t.type === f.id).length; if (n) return toast(`このカテゴリの収入が${n}件あるので、削除できません`); await S.remove([f.id]); render(true); toast('削除しました'); openSheet({ kind: 'sources' }); },
     'inc-del': () => {
       const f = form(), cuts = S.deductions(f.id), ids = [f.id, ...cuts.map((t) => t.id)];
       const go = async () => { closeSheet(); await S.remove(ids); render(true); toast('削除しました', { label: '元に戻す', fn: async () => { await S.restoreDeleted(ids); render(true); } }); };
@@ -451,10 +475,10 @@ export function wealth(x) {
   // ---------- 保存していない変更の一覧に出す文字 ----------
   const facts = {
     source: (d) => [['名前', d.name], ['アイコン', d.icon]],
-    income: (d) => [['種類', incType(d.type).name], ['支払元', d.payer], ['金額', yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['区分', d.flow ? '出入りだけ' : '実質の収入'], ['メモ', d.memo]],
+    income: (d) => [['カテゴリ', incType(d.type).name], ['支払元', d.payer], ['金額', yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['区分', d.flow ? '実収入に入れない' : '実収入'], ['メモ', d.memo]],
     asset: (d) => [['名前', d.name], ['金額', d.type === 'stock' ? (d.opening ? yen(d.opening.book) : '') : yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['口座', ACCT[d.acct]], ['借入元', d.lender], ['毎月の返済', d.monthly ? `${dayName(d.day)}に${yen(d.monthly)}` : ''], ['戻る予定', d.due?.replace(/-/g, '/')]],
     move: (d) => [['金額', yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['税金', d.tax ? yen(d.tax) : ''], ['残り', d.left !== undefined ? yen(d.left) : '']],
   };
-  const changeTitle = (kind, d) => (kind === 'income' ? incType(d.type).name : kind === 'source' ? `収入の種類: ${d.name}` : kind === 'asset' ? `${{ debt: '借金', deposit: '預けた・貸した', stock: '株式' }[d.type]}: ${d.name}` : `${{ more: '追加の借入', repay: '借金の返済', pay: 'あとで払う分の支払い', waive: '払わないことにした分', back: '戻ってきた', buy: '株を買った', sell: '株を売った', value: '年末の時価', set: '実際の額に合わせた', refund: '立替が戻った' }[d.type]}${asset(d.assetId) ? `: ${asset(d.assetId).name}` : ''}`);
-  return { types, incType, recorded, sourceId, isPay, dedId, put, stop, num, n0, money, note, line, views, sheets, actions, submits, input, tidyNumber, entries, entryRow, entrySlim, kindSeg, dueText, duePays, hasDue: () => open('due').length > 0, hero, result, notices, waiting, worthCard, planCard, facts, changeTitle };
+  const changeTitle = (kind, d) => (kind === 'income' ? incType(d.type).name : kind === 'source' ? `収入のカテゴリ: ${d.name}` : kind === 'asset' ? `${{ debt: '借金', deposit: '預けた・貸した', stock: '株式' }[d.type]}: ${d.name}` : `${{ more: '追加の借入', repay: '返済', pay: '未払い分の支払い', waive: '払わないことにした分', back: '戻ってきた', buy: '株を買った', sell: '株を売った', value: '年末の時価', set: '実際の額に合わせた', refund: '立替が戻った' }[d.type]}${asset(d.assetId) ? `: ${asset(d.assetId).name}` : ''}`);
+  return { splitPick, entryName, types, incType, recorded, sourceId, isPay, dedId, put, stop, num, n0, money, note, line, views, sheets, actions, submits, input, tidyNumber, entries, entryRow, entrySlim, kindSeg, dueText, duePays, hero, result, notices, waiting, worthCard, planCard, facts, changeTitle };
 }

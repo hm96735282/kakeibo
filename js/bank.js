@@ -11,17 +11,20 @@ const sum = (list) => list.reduce((a, b) => a + b, 0);
 export function bank(x, W) {
   const { ui, head, field, option, shell, toast, render, openSheet, closeSheet, confirmSheet, seg } = x, { money, num, n0, note, line } = W;
   const md = (d) => d.replace(/-/g, '/');
-  const st = () => (ui.bank ??= { step: 'csv', files: [], rows: [], bad: [], early: 0, set: new Map(), one: new Map(), open: new Set(), tax: new Set(), apart: new Set(), undo: null });
-  const REFUND = 'refund', BORROW = 'borrow', TAXBACK = 'taxback', NEW = 'new:', TAX = 'k16-1-1';
-  // 収入ではない入金。借入は借金、立替の戻りは資産の動き、税金の還付は支出のマイナスとして記録する
-  const APART = [[BORROW, '💳', '借入'], [REFUND, '🏢', '立替が戻った'], [TAXBACK, '🧾', '税金の還付']], SKIP = '取り込まない';
+  const st = () => (ui.bank ??= { step: 'csv', files: [], rows: [], bad: [], early: 0, set: new Map(), one: new Map(), open: new Set(), tax: new Set(), apart: new Set(), dep: new Map(), undo: null });
+  const REFUND = 'refund', BORROW = 'borrow', TAXBACK = 'taxback', BACK = 'back', NEW = 'new:', TAX = 'k16-1-1';
+  // 収入ではない入金。借入は借金、定期預金の引き出しと立替の戻りは資産の動き、税金の還付は支出のマイナスとして記録する
+  const APART = [[BORROW, '💳', '借入'], [BACK, '🏦', '定期預金の引き出し'], [REFUND, '🏢', '立替の戻り'], [TAXBACK, '🧾', '税金の還付']], SKIP = '取り込まない';
   const named = () => [...W.types(), ...APART];
+  // 「収入を分類する」が書く名前のうち、画面での呼び方と違うもの
+  const ALIAS = [[REFUND, '', '立替が戻った']];
   // CSVに書かれた種類の名前。アプリにない名前は、取り込むときに新しい種類として足す
-  const codeOf = (name) => (!name || L.nameKey(name) === L.nameKey(SKIP) ? '' : named().find(([, , l]) => L.nameKey(l) === L.nameKey(name))?.[0] || NEW + name);
+  const codeOf = (name) => (!name || L.nameKey(name) === L.nameKey(SKIP) ? '' : [...named(), ...ALIAS].find(([, , l]) => L.nameKey(l) === L.nameKey(name))?.[0] || NEW + name);
   const fresh = () => [...new Map(st().rows.filter((r) => codeOf(r.type).startsWith(NEW)).map((r) => [L.nameKey(r.type), r.type])).values()];
-  const kinds = () => [['', SKIP], ...named().map(([v, ic, l]) => [v, `${ic} ${l}`]), ...fresh().map((n) => [NEW + n, `💰 ${n}（新しい種類）`])];
+  const kinds = () => [['', SKIP], ...named().map(([v, ic, l]) => [v, `${ic} ${l}`]), ...fresh().map((n) => [NEW + n, `💰 ${n}（新しく足す）`])];
+  const isApart = (code) => APART.some(([v]) => v === code);
   const typeName = (code) => kinds().find(([v]) => v === code)?.[1] || '';
-  const pick = (attr, v, label) => h`<select class="inp" ${raw(attr)} aria-label="${label}">${kinds().map(([k, l]) => option(k, l, v))}</select>`;
+  const pick = (attr, v, label) => h`<select class="inp" ${raw(attr)} aria-label="${label}">${option('', SKIP, v)}<optgroup label="実収入のカテゴリ">${kinds().slice(1).filter(([k]) => !isApart(k)).map(([k, l]) => option(k, l, v))}</optgroup><optgroup label="ほかの区分">${APART.map(([k, ic, l]) => option(k, `${ic} ${l}`, v))}</optgroup></select>`;
   // 分類済みの行は種類と支払元で、まだの行は摘要でまとめる
   const key = (r) => (r.type ? `${L.nameKey(r.type)}|${L.nameKey(r.payer || r.desc)}` : L.nameKey(r.desc) || '摘要なし');
   const lenderKey = (r) => L.nameKey(r.payer || r.desc);
@@ -35,14 +38,24 @@ export function bank(x, W) {
     for (const t of S.incomes()) { const cut = sum([...S.deductions(t.id), ...(t.links || []).map((id) => S.record(id)?.data).filter(Boolean)].map((d) => d.amount)); same.set(`${t.date}-${t.net ?? t.amount - cut}`, t.id); same.set(`${t.date}-${t.amount}`, t.id); }
     for (const a of S.assets()) if (a.type === 'debt') same.set(`${a.date}-${a.got ?? a.amount}`, a.id);
     for (const t of S.txs()) if (t.amount < 0 && t.categoryId === 'k16') same.set(`${t.date}-${-t.amount}`, t.id);
-    for (const m of S.moves()) if (m.type === REFUND || m.type === 'more') same.set(`${m.date}-${m.amount}`, m.id);
+    for (const m of S.moves()) if ([REFUND, BACK, 'more'].includes(m.type)) same.set(`${m.date}-${m.amount}`, m.id);
     return rows.map((r) => { const was = S.record(r.id); return { ...r, done: !!was && !was.deleted, twin: same.has(`${r.date}-${r.amount}`) }; });
   }
   const typeOf = (u, r) => (r.done ? '' : u.one.has(r.id) ? u.one.get(r.id) : r.twin ? '' : u.set.get(key(r))?.type || '');
+  // 引き出しごとに、どの定期預金かを選ぶ。選べるのは、その日より前に預けて残りがあり、ほかの行で全部引き出したことにしていないもの
+  function backsOf(u, list) {
+    const left = new Map([...S.money(today()).items.values()].filter((i) => i.type === 'deposit' && i.left > 0).map((i) => [i.id, i.left])), rows = list.map((r) => ({ ...r, dep: u.dep.get(r.id) || {} }));
+    return rows.map((r) => {
+      const other = rows.filter((q) => q.id !== r.id && q.dep.to), rest = (id) => left.get(id) - sum(other.filter((q) => q.dep.to === id && q.dep.some && q.date <= r.date).map((q) => q.amount));
+      const opts = S.assets().filter((a) => left.has(a.id) && a.date <= r.date && !other.some((q) => q.dep.to === a.id && !q.dep.some)).map((a) => ({ id: a.id, name: a.name, left: rest(a.id) })), to = opts.find((o) => o.id === r.dep.to);
+      return { ...r, opts, to, over: !!to && (to.left < 0 || (!!r.dep.some && r.amount > to.left)) };
+    });
+  }
   function plan(u) {
-    const rows = marked(u.rows), chosen = rows.map((r) => ({ ...r, type: typeOf(u, r), payer: (u.set.get(key(r))?.payer ?? r.desc).trim() })).filter((r) => r.type).sort((a, b) => (a.date < b.date ? -1 : 1));
+    const rows = marked(u.rows), picked = rows.map((r) => ({ ...r, type: typeOf(u, r), payer: (u.set.get(key(r))?.payer ?? r.desc).trim() })).filter((r) => r.type).sort((a, b) => (a.date < b.date ? -1 : 1));
+    const backs = backsOf(u, picked.filter((r) => r.type === BACK)), ready = new Map(backs.filter((r) => r.to && !r.over).map((r) => [r.id, r])), chosen = picked.filter((r) => r.type !== BACK || ready.has(r.id)).map((r) => ready.get(r.id) || r);
     const pays = chosen.filter((r) => W.isPay(r.type)), months = [...new Set(pays.map((p) => p.date.slice(0, 7)))], taxes = months.flatMap((ym) => W.recorded(ym)), leaf = (t) => t.subId || t.genreId || t.categoryId;
-    return { rows, chosen, pays, taxes, leaf, links: assign(pays, taxes.filter((t) => u.tax.has(leaf(t)))) };
+    return { rows, chosen, backs, pays, taxes, leaf, links: assign(pays, taxes.filter((t) => u.tax.has(leaf(t)))) };
   }
   const rank = (g) => (!g.given ? 0 : codeOf(g.given) ? 1 : 2);
   function groups(u, rows) {
@@ -54,22 +67,24 @@ export function bank(x, W) {
   function csv(u) {
     const file = (label, cls = '') => h`<label class="btn ${cls}">${label}<input type="file" accept=".csv,text/csv" data-i="bank" multiple hidden></label>`;
     if (u.undo) return h`<section class="card"><h2>${u.undo.count.toLocaleString()}件を取り込みました</h2><p class="sub" style="margin:6px 0 12px">「元に戻す」は、この画面を開いている間だけ使えます。給与明細があるときは、履歴から給与を開いて、金額を総支給額に直してください。引かれた税金や社会保険料がまだ支出にないときは、「支出」に入力します。</p><div class="btns"><button class="btn" data-a="bank-undo">元に戻す</button><button class="btn pri" data-a="bank-ok">閉じる</button></div></section>`;
-    if (!u.rows.length) return h`<section class="card"><h2>通帳のCSVを選ぶ</h2><p class="sub" style="margin:6px 0 12px">収入の種類と支払元を入れたCSVか、「通帳を読み取る」で書き出したままのCSVを選びます。入金だけを表示し、確かめてから取り込みます。出金は読み込みません。ファイルの内容は、どこにも送りません。</p>${file('ファイルを選ぶ', 'pri')}</section>`;
+    if (!u.rows.length) return h`<section class="card"><h2>通帳のCSVを選ぶ</h2><p class="sub" style="margin:6px 0 12px">「収入を分類する」で区分・カテゴリ・支払元を入れたCSVか、「通帳を読み取る」で書き出したままのCSVを選びます。入金だけを表示し、確かめてから取り込みます。出金は読み込みません。ファイルの内容は、どこにも送りません。</p>${file('ファイルを選ぶ', 'pri')}</section>`;
     const p = plan(u), gs = groups(u, p.rows), leaves = L.groupSum(p.taxes, p.leaf), none = p.pays.filter((r) => !p.links.get(r.id).length), cut = (r) => sum(p.links.get(r.id).map((t) => t.amount));
     const given = p.rows.some((r) => r.type), wait = gs.filter((g) => given && !g.given), rest = gs.filter((g) => given && rank(g) === 2), shown = gs.filter((g) => !rest.includes(g)), news = fresh().filter((n) => p.chosen.some((r) => r.type === NEW + n)), held = p.rows.filter((r) => r.twin && !r.done && !u.one.has(r.id) && u.set.get(key(r))?.type).length;
     const loans = [...new Set(p.chosen.filter((r) => r.type === BORROW).map(lenderKey))].map((k) => { const list = p.chosen.filter((r) => r.type === BORROW && lenderKey(r) === k); return { k, list, name: list[0].payer || list[0].desc, join: list.length > 1 || debtsOf(k, true).length > 0, hand: debtsOf(k, false) }; });
-    return h`<section class="card"><header><h2>${given ? '1. 分類を確かめる' : '1. 収入にする入金を選ぶ'}</h2></header><p class="sub">入金 ${p.rows.length.toLocaleString()}件（${md(p.rows.map((r) => r.date).sort()[0])}〜${md(p.rows.map((r) => r.date).sort().at(-1))}）。${given ? 'CSVに書かれた種類と支払元を入れてあります。直すときは、ここで選び直せます。' : '摘要ごとに種類を選びます。口座の間の移動や、定期預金の払い戻しは「取り込まない」のままにします。'}</p>
-      ${wait.length ? h`<p class="sub late">種類が決まっていない入金が${sum(wait.map((g) => g.list.filter((r) => !r.done).length))}件あります。選ばなければ取り込みません。</p>` : ''}${news.length ? h`<p class="sub">「${news.join('」「')}」は、家計簿にない種類です。取り込むときに新しく足し、あとから設定の「収入の種類」で直せます。今ある種類にするときは、選び直してください。</p>` : ''}${held ? h`<p class="sub late">同じ日と額の記録がもうある入金が${held}件あります。二重にならないように外しました。別のものなら「1件ずつ選ぶ」で選んでください。</p>` : ''}
+    return h`<section class="card"><header><h2>${given ? '1. 分類を確かめる' : '1. 収入にする入金を選ぶ'}</h2></header><p class="sub">入金 ${p.rows.length.toLocaleString()}件（${md(p.rows.map((r) => r.date).sort()[0])}〜${md(p.rows.map((r) => r.date).sort().at(-1))}）。${given ? 'CSVに書かれた区分・カテゴリと支払元を入れてあります。直すときは、ここで選び直せます。' : '摘要ごとに、実収入のカテゴリか、ほかの区分を選びます。口座の間の移動は「取り込まない」のままにします。'}</p>
+      ${wait.length ? h`<p class="sub late">区分かカテゴリが決まっていない入金が${sum(wait.map((g) => g.list.filter((r) => !r.done).length))}件あります。選ばなければ取り込みません。</p>` : ''}${news.length ? h`<p class="sub">「${news.join('」「')}」は、家計簿にないカテゴリです。取り込むときに新しく足し、あとから設定の「収入のカテゴリ」で直せます。今あるカテゴリにするときは、選び直してください。</p>` : ''}${held ? h`<p class="sub late">同じ日と額の記録がもうある入金が${held}件あります。二重にならないように外しました。別のものなら「1件ずつ選ぶ」で選んでください。</p>` : ''}
       ${u.early ? h`<p class="sub">2015年3月1日より前の${u.early}件は除きました。</p>` : ''}${u.bad.length ? h`<p class="sub late">読み取れない行が${u.bad.length}行あります: ${u.bad.slice(0, 3).join('、')}</p>` : ''}
       <div>${shown.map((g) => { const c = u.set.get(g.k), left = g.list.filter((r) => !r.done), warn = g.list.filter((r) => r.check && !r.done).length, twin = left.filter((r) => r.twin).length; return h`<div class="bk"><div class="top"><span class="mid"><b>${g.name}</b><small>${g.list.length}件・${yen(g.total)}${left.length < g.list.length ? `・取り込み済み${g.list.length - left.length}件` : ''}${twin ? `・同じ日と額の記録あり${twin}件` : ''}${warn ? `・要確認${warn}件` : ''}</small></span>${left.length ? pick(`data-i="bank-set" data-key="${h`${g.k}`}"`, c?.type || '', `${g.name}の種類`) : ''}</div>
-        ${left.length && c?.type && c.type !== REFUND ? h`<label class="payer"><span>${c.type === BORROW ? '借入元' : '支払元'}</span><input data-i="bank-payer" data-key="${g.k}" value="${c.payer ?? g.name}" autocomplete="off"></label>` : ''}
+        ${left.length && c?.type && ![REFUND, BACK].includes(c.type) ? h`<label class="payer"><span>${c.type === BORROW ? '借入元' : '支払元'}</span><input data-i="bank-payer" data-key="${g.k}" value="${c.payer ?? g.name}" autocomplete="off"></label>` : ''}
         ${left.length ? h`<button class="link" data-a="bank-open" data-id="${g.k}">${u.open.has(g.k) ? '1件ずつの表示を閉じる' : '1件ずつ選ぶ'}</button>` : ''}
         ${u.open.has(g.k) ? h`<div class="ones">${g.list.map((r) => h`<div class="one"><span class="num">${md(r.date)}${r.check ? h`<small class="late">要確認</small>` : ''}${r.twin && !r.done ? h`<small class="late">同じ日と額の記録あり</small>` : ''}</span><b class="num">${yen(r.amount)}</b>${r.done ? h`<small>取り込み済み</small>` : pick(`data-i="bank-one" data-id="${r.id}"`, typeOf(u, r), `${md(r.date)} ${yen(r.amount)}の種類`)}</div>`)}</div>` : ''}</div>`; })}</div>${rest.length ? h`<p class="sub" style="margin-top:10px">「取り込まない」とした入金 ${sum(rest.map((g) => g.list.length)).toLocaleString()}件は、入れません。</p>` : ''}<div style="margin-top:12px">${file('別のファイルも足す')}</div></section>
       ${loans.length ? h`<section class="card"><h2>借入の確認</h2><p class="sub" style="margin:6px 0">借金として登録し、「資産」の負債に残します。額は入金された額で始めます。利息や毎月の返済は、取り込んだあとに「資産」でその借金を開き、「内容を直す」で足せます。</p><div class="rows">${loans.map((l) => h`<div class="row"><span class="mid"><span class="t">${l.name}</span><span class="s wrap">${l.list.length}件</span>${l.hand.length ? h`<span class="s wrap late">同じ借入元の借金「${l.hand[0].name}」がもう登録されています。同じ借金なら、上で「取り込まない」を選んでください。</span>` : ''}${l.join ? h`<label class="s wrap" style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" data-i="bank-join" data-id="${l.k}" ${!u.apart.has(l.k) && 'checked'}>1つの借金にまとめる（奨学金など、分けて受け取ったもの）</label>` : ''}</span><span class="amt num">${yen(sum(l.list.map((r) => r.amount)))}</span></div>`)}</div></section>` : ''}
+      ${p.backs.length ? h`<section class="card"><h2>定期預金の引き出しの確認</h2><p class="sub" style="margin:6px 0">どの定期預金から引き出したかを選びます。預けた額との差は、利息として実収入に入れます。一覧にないときは、先に「支出」の区分「定期預金の預け入れ」で入力してから、この画面に戻ってください（選んだ内容は残ります）。</p>${p.backs.some((r) => !r.to) ? h`<p class="sub late">まだ選んでいない${p.backs.filter((r) => !r.to).length}件は、取り込みません。</p>` : ''}<div>${p.backs.map((r) => h`<div class="bk"><div class="top"><span class="mid"><b>${r.payer || r.desc || '引き出し'}</b><small>${md(r.date)}・${yen(r.amount)}</small></span><select class="inp" data-i="bank-dep" data-id="${r.id}" aria-label="${md(r.date)} ${yen(r.amount)}の定期預金">${option('', r.opts.length ? 'どの定期預金か選ぶ' : '選べる預け入れがありません', r.to?.id || '')}${r.opts.map((o) => option(o.id, `${o.name}（残り${yen(o.left)}）`, r.to?.id || ''))}</select></div>
+        ${r.to ? h`<label class="sub" style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" data-i="bank-some" data-id="${r.id}" ${r.dep.some && 'checked'}>一部だけ引き出した</label>${r.over ? h`<p class="sub late">預けた額の残りより多いので、取り込めません。全部引き出したときは、チェックを外してください。</p>` : r.dep.some ? '' : h`<p class="sub num">預けた額との差 ${yen(r.amount - r.to.left)}</p>`}` : ''}</div>`)}</div></section>` : ''}
       ${p.pays.length ? h`<section class="card"><h2>2. 給与から天引きされたものを選ぶ</h2>${leaves.length ? h`<p class="sub" style="margin:6px 0">給与の月に、すでに支出にある税金・社会保険料です。チェックしたものは、支出を増やさずに、給与を天引き前の額へ直すのに使います。自分で納めた分（国民年金や国民健康保険など）には付けません。</p><div class="rows">${leaves.map((g) => h`<label class="row"><input type="checkbox" data-i="bank-tax" data-id="${g.key}" ${u.tax.has(g.key) && 'checked'}><span class="mid"><span class="t">${S.node(g.key)?.name}</span><span class="s">${p.taxes.filter((t) => p.leaf(t) === g.key).length}件</span></span><span class="amt num">${yen(g.sum)}</span></label>`)}</div>` : h`<p class="sub" style="margin:6px 0">給与の月に、税金や社会保険料の支出は見つかりませんでした。手取りのまま取り込みます。</p>`}
         ${none.length && leaves.length ? h`<p class="sub" style="margin-top:10px">天引きの支出がない給与・賞与が${none.length}件あります。手取りのまま取り込むので、あとで総支給額に直してください。</p>` : ''}
         <details class="td-bad"><summary style="color:var(--accent)">計算の結果を見る（${p.pays.length}件）</summary><table class="ptable"><thead><tr><th>日付</th><th>手取り</th><th>天引き</th><th>総支給額</th></tr></thead><tbody>${p.pays.map((r) => h`<tr><td>${md(r.date)}</td><td class="num">${yen(r.amount)}</td><td class="num">${yen(cut(r))}</td><td class="num">${yen(r.amount + cut(r))}</td></tr>`)}</tbody></table></details></section>` : ''}
-      <section class="card">${p.chosen.length ? h`<h2>取り込む内容</h2><div class="rows" style="margin-top:6px;margin-bottom:12px">${L.groupSum(p.chosen, (r) => r.type).map((g) => line(typeName(g.key), yen(g.sum), `${p.chosen.filter((r) => r.type === g.key).length}件${W.isPay(g.key) ? '。通帳の手取り' : g.key === BORROW ? '。借金に登録' : g.key === TAXBACK ? '。支出のマイナス' : g.key === REFUND ? '。立替中から引く' : ''}`))}</div>` : ''}<p>${p.chosen.length ? h`<b>${p.chosen.length.toLocaleString()}件、${yen(sum(p.chosen.map((r) => r.amount)))}</b>を取り込みます。` : '取り込む入金を選んでください。'}</p><div class="btns" style="margin-top:12px"><button class="btn" data-a="bank-clear">やめる</button><button class="btn pri" data-a="bank-go" ${!p.chosen.length && 'disabled'}>取り込む</button></div></section>`;
+      <section class="card">${p.chosen.length ? h`<h2>取り込む内容</h2><div class="rows" style="margin-top:6px;margin-bottom:12px">${L.groupSum(p.chosen, (r) => r.type).map((g) => line(typeName(g.key), yen(g.sum), `${p.chosen.filter((r) => r.type === g.key).length}件${W.isPay(g.key) ? '。通帳の手取り' : g.key === BORROW ? '。借金に登録' : g.key === TAXBACK ? '。支出のマイナス' : g.key === REFUND ? '。立替中から引く' : g.key === BACK ? '。定期預金から移す' : ''}`))}</div>` : ''}<p>${p.chosen.length ? h`<b>${p.chosen.length.toLocaleString()}件、${yen(sum(p.chosen.map((r) => r.amount)))}</b>を取り込みます。` : '取り込む入金を選んでください。'}</p><div class="btns" style="margin-top:12px"><button class="btn" data-a="bank-clear">やめる</button><button class="btn pri" data-a="bank-go" ${!p.chosen.length && 'disabled'}>取り込む</button></div></section>`;
   }
   async function take() {
     const u = st(), p = plan(u), now = Date.now(); if (!p.chosen.length) return;
@@ -78,6 +93,7 @@ export function bank(x, W) {
     const list = p.chosen.map((r, i) => {
       const base = { date: r.date, createdAt: now + i, memo: '' }, payer = r.payer;
       if (r.type === REFUND) return { id: r.id, kind: 'move', data: { ...base, type: REFUND, amount: r.amount, memo: r.desc } };
+      if (r.type === BACK) return { id: r.id, kind: 'move', data: { type: BACK, assetId: r.to.id, amount: r.amount, date: r.date, createdAt: now + i, ...(r.dep.some && { part: true }) } };
       if (r.type === TAXBACK) return { id: r.id, kind: 'tx', data: { ...base, type: 'payment', amount: -r.amount, tags: S.pathOf(TAX), place: payer, item: '還付', excluded: false } };
       if (r.type === BORROW) {
         const k = lenderKey(r), one = !u.apart.has(k), to = one && (debts.get(k) || debtsOf(k, true)[0]?.id), name = payer || r.desc || '借入';
@@ -155,6 +171,8 @@ export function bank(x, W) {
     }
     if (k === 'bank-set') u.set.set(el.dataset.key, { ...u.set.get(el.dataset.key), type: el.value });
     else if (k === 'bank-one') u.one.set(el.dataset.id, el.value);
+    else if (k === 'bank-dep') u.dep.set(el.dataset.id, { ...u.dep.get(el.dataset.id), to: el.value });
+    else if (k === 'bank-some') u.dep.set(el.dataset.id, { ...u.dep.get(el.dataset.id), some: el.checked });
     else if (k === 'bank-join') { el.checked ? u.apart.delete(el.dataset.id) : u.apart.add(el.dataset.id); }
     else if (k === 'bank-tax') { el.checked ? u.tax.add(el.dataset.id) : u.tax.delete(el.dataset.id); }
     else if (k === 'bank-payer') { const c = u.set.get(el.dataset.key); c.payer = el.value; if (c.type !== BORROW) return; } else return;
