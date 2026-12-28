@@ -1,7 +1,10 @@
 // 書類と一緒にClaudeへ渡す説明のメモ。渡された側は家計簿を知らないので、これだけでCSVを作れるようにする
 import { COLS, KINDS, need } from './csv.js';
 
-const cell = (k, c) => { const n = need(k, c); return n ? `${n.must ? '**必須**' : '任意'}${n.text ? `: ${n.text}` : ''}` : '空'; };
+const cell = (k, c) => {
+  const n = need(k, c);
+  return n ? `${n.must ? '**必須**' : '任意'}${n.text ? `: ${n.text}` : ''}` : '空';
+};
 const sample = (rows) => ['```csv', COLS.join(','), ...rows.map((r) => COLS.map((_, i) => r[i] ?? '').join(',')), '```'].join('\n');
 
 // outs は支出のカテゴリ、ins は収入のカテゴリ（「大 > 中 > 小」の形）
@@ -43,7 +46,9 @@ ${COLS.join(',')}
 
 | 区分 | 名前 | 相手 | カテゴリ | 口座 | 注意 |
 |---|---|---|---|---|---|
-${Object.keys(KINDS).map((k) => `| ${k} | ${['name', 'who', 'cat', 'acct'].map((c) => cell(k, c)).join(' | ')} | ${KINDS[k].note || ''} |`).join('\n')}
+${Object.keys(KINDS)
+  .map((k) => `| ${k} | ${['name', 'who', 'cat', 'acct'].map((c) => cell(k, c)).join(' | ')} | ${KINDS[k].note || ''} |`)
+  .join('\n')}
 
 ## 行の結び付き
 
@@ -81,7 +86,14 @@ ${Object.keys(KINDS).map((k) => `| ${k} | ${['name', 'who', 'cat', 'acct'].map((
 
 ## 完成例（架空）
 
-${sample(Object.keys(KINDS).map((k) => { const [d, a, ...rest] = KINDS[k].eg; return [d, k, a, ...rest]; }).sort((a, b) => (a[0] < b[0] ? -1 : 1)))}
+${sample(
+  Object.keys(KINDS)
+    .map((k) => {
+      const [d, a, ...rest] = KINDS[k].eg;
+      return [d, k, a, ...rest];
+    })
+    .sort((a, b) => (a[0] < b[0] ? -1 : 1)),
+)}
 
 ## 今ある記録のCSVも渡されたとき
 
