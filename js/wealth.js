@@ -198,7 +198,7 @@ export function wealth(x) {
     for (const a of S.assets()) {
       if (a.type === 'stock' && !a.opening) continue;
       const v = a.type === 'stock' ? a.opening.book : a.amount, name = a.opening ? { debt: '前からの借金', deposit: '前から預けていたお金', stock: '前から持っていた株' }[a.type] : { debt: '借入', deposit: a.form === FORMS[0] ? '定期預金の預け入れ' : '預けた・貸した' }[a.type], bor = a.type === 'debt' && !a.opening, dep = a.type === 'deposit' && !a.opening;
-      out.push({ ...a, entry: 'move', ...(a.loan && loanCat()), ...((bor || dep) && { split: bor ? 'borrow' : 'lend', side: bor ? 'income' : 'tx', flow: true, sumName: bor ? '借入' : '預け入れ' }), icon: a.loan ? '🎓' : { debt: '💳', deposit: '🏦', stock: '📈' }[a.type], title: a.loan ? `${loanName()}の${name}` : name, sub: [label(a), a.lender !== a.name && a.lender], value: bor ? signed(v) : dep ? signed(-v) : yen(v), act: 'asset-edit' });
+      out.push({ ...a, entry: 'move', ...(a.loan && loanCat()), ...((bor || dep) && { split: bor ? 'borrow' : 'lend', side: bor ? 'income' : 'tx', flow: true, sumName: bor ? '借入' : '預け入れ' }), icon: a.loan ? '🎓' : { debt: '💳', deposit: '🏦', stock: '📈' }[a.type], title: a.loan ? `${loanName()}の${name}` : name, sub: [label(a), a.lender !== a.name && a.lender, a.memo], value: bor ? signed(v) : dep ? signed(-v) : yen(v), act: 'asset-edit' });
     }
     for (const m of S.moves()) {
       const a = asset(m.assetId), e = log.get(m.id); if (!['set', 'refund'].includes(m.type) && !a) continue;
@@ -413,7 +413,7 @@ export function wealth(x) {
         if (!name) return stop(f.mt === 'borrow' ? '借入元を入力してください' : '名前を入力してください');
         if (!okDate(f.date)) return false;
         const base = { name, amount, date: f.date, createdAt, ...(op && { opening: true }) };
-        if (f.mt === 'lend') { if (f.due && !L.isDate(f.due)) return stop('戻る予定日を確かめてください'); await put([{ id, kind: 'asset', data: { type: 'deposit', ...base, form: f.form, due: f.due || null } }]); }
+        if (f.mt === 'lend') { if (f.due && !L.isDate(f.due)) return stop('戻る予定日を確かめてください'); await put([{ id, kind: 'asset', data: { type: 'deposit', ...base, ...(old?.memo && { memo: old.memo }), form: f.form, due: f.due || null } }]); }
         else {
           if (f.monthly && !okMoney(f.monthly, '毎月の返済額', true)) return false;
           if (f.got !== undefined && f.interest && !okMoney(f.interest, '利息の合計', true)) return false;
@@ -427,7 +427,7 @@ export function wealth(x) {
         }
       } else if (f.mt === 'buy') {
         if (op && !L.isDate(f.date)) return stop('日付を確かめてください');
-        if (f.id && !op) { if (!okDate(f.date)) return false; await put([{ id, kind: 'move', data: { type: 'buy', assetId: f.assetId, amount, date: f.date, createdAt } }]); toast('保存しました'); return true; }
+        if (f.id && !op) { if (!okDate(f.date)) return false; const { memo } = S.record(f.id).data; await put([{ id, kind: 'move', data: { type: 'buy', assetId: f.assetId, amount, date: f.date, createdAt, ...(memo && { memo }) } }]); toast('保存しました'); return true; }
         if (!name) return stop('銘柄を入力してください');
         if (!f.acct) return stop('NISAか特定口座かを選んでください');
         if (!op && !okDate(f.date)) return false;
@@ -453,7 +453,7 @@ export function wealth(x) {
         if (f.mt === 'pay') {
           if (f.part && f.fee && !okMoney(f.fee, '手数料・加算額', true)) return false;
           const s = settle(f), fid = `fee-${id}`, was = S.record(fid), has = was && !was.deleted; if (s.fee < 0 || s.rest < 0) return stop(payError(f, s)); if (!s.off) return stop('まだ払っていない額に充てる分がありません。手数料だけなら、ふつうの支出に記録してください');
-          await put([{ id, kind: 'move', data: { type: 'pay', assetId: a.id, amount: s.off, date: f.date, createdAt, ...(f.part && { part: true }) } }, (s.fee || has) && { id: fid, kind: 'tx', data: { ...(has ? was.data : { type: 'payment', tags: a.tags, place: '', item: '手数料・加算額', memo: a.name, excluded: false, createdAt }), amount: s.fee || was.data.amount, date: f.date }, deleted: !s.fee }].filter(Boolean));
+          await put([{ id, kind: 'move', data: { type: 'pay', assetId: a.id, amount: s.off, date: f.date, createdAt, ...(f.id && S.record(f.id)?.data.memo && { memo: S.record(f.id).data.memo }), ...(f.part && { part: true }) } }, (s.fee || has) && { id: fid, kind: 'tx', data: { ...(has ? was.data : { type: 'payment', tags: a.tags, place: '', item: '手数料・加算額', memo: a.name, excluded: false, createdAt }), amount: s.fee || was.data.amount, date: f.date }, deleted: !s.fee }].filter(Boolean));
           toast('保存しました'); return true;
         }
         const was = f.id && S.record(f.id)?.data, data = { type: f.mt, assetId: a.id, amount, date: f.date, createdAt, ...(was?.memo && { memo: was.memo }), ...(was?.was && { was: was.was }) };

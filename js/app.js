@@ -4,6 +4,7 @@ import { h, raw } from './html.js';
 import { donut, columns } from './charts.js';
 import { wealth } from './wealth.js';
 import { bank } from './bank.js';
+import { bulkView } from './bulkview.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const main = $('#main'), nav = $('#nav'), sheet = $('#sheet');
@@ -209,7 +210,7 @@ const views = {
       ${item('recurring', 'repeat', '繰り返し', '家賃などの自動記録と、毎月の入力のリマインド')}${item('categories', 'tag', 'カテゴリ', '支出と収入の、大・中・小カテゴリの編集')}${item('marks', 'tag', '集計タグ', 'カテゴリとは別に、横断して集計する')}</div></section>
       <section class="card"><div class="rows"><label class="row"><span class="ico svg">${icon('cal')}</span><span class="mid"><span class="t">年の区切り</span><span class="s">分析の年の範囲</span></span><select class="inp" style="width:auto" data-i="yearType">${[['calendar', '暦年（1月〜12月）'], ['fiscal', '年度（4月〜翌3月）']].map(([v, l]) => h`<option value="${v}" ${(firstMonth() === 4) === (v === 'fiscal') && 'selected'}>${l}</option>`)}</select></label></div></section>
       <section class="card"><h2>立替払いの数え方</h2><p class="sub" style="margin:6px 0 12px">立替払いを「現金収支」と「預金・現金」に含めるかどうかを選びます。「実収支」には、どちらでも含めません。</p><div class="seg" role="group" aria-label="立替払いの数え方" style="margin-bottom:10px">${[['', '含めない'], ['1', '含める']].map(([v, l]) => h`<button data-a="lent-cash" data-v="${v}" aria-pressed="${String((S.setting('lentCash') === true) === !!v)}">${l}</button>`)}</div><p class="sub">${S.setting('lentCash') === true ? '立替払いも支出として合計やグラフに出し、預金・現金から引きます。戻った分は記録しないので、預金・現金は、立替払いの分だけ実際より少なくなっていきます。' : '同じ額があとで戻るものとみなし、合計は別に出します。'}記録は変わらないので、いつでも切り替えられます。</p></section>
-      <section class="card"><div class="rows">${item('bank', 'bank', '過去の収入を入れる', '通帳のCSVから取り込みます')}${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
+      <section class="card"><div class="rows">${item('bank', 'bank', '過去の収入を入れる', '通帳のCSVから取り込みます')}${item('bulk', 'flow', '資産・未払いをCSVで入れる', '株式の売買、年末の時価、定期預金、未払いをまとめて入れます')}${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
       <section class="card"><div class="rows">${item('transfer', 'swap', '保存と受け渡し', `ファイルへの保存・読み込みと、${S.isMac ? 'iPhone' : 'Mac'}との受け渡し`)}</div></section>`;
   },
   marks() {
@@ -870,6 +871,8 @@ async function submit(next) {
 
 // ---------- 操作 ----------
 const download = (file) => { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+// 保存とは別に、ファイルを渡す。iPhoneでは共有の画面から「ファイルに保存」できる
+const giveFile = async (file) => { if (touch && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] }).catch(() => {}); else download(file); };
 const packFile = () => {
   const pack = S.makePack(), t = new Date(), two = (x) => String(x).padStart(2, '0');
   return { pack, file: new File([pack.text], `家計簿-${S.isMac ? 'Mac' : 'iPhone'}-${today()}-${two(t.getHours())}${two(t.getMinutes())}.json`, { type: 'application/json' }) };
@@ -950,8 +953,7 @@ const actions = {
   },
   'save-old': async () => {
     const file = new File([S.backupText()], '家計簿-更新前の控え.json', { type: 'application/json' });
-    if (touch && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }).catch(() => {}); return; }
-    download(file);
+    await giveFile(file);
   },
   'save-file': async () => {
     const { pack, file } = packFile();
@@ -1088,7 +1090,8 @@ const actions = {
 };
 const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, dateText, blankTx, inputDate, dateInput, catPicker, txRow, amountBox, padKeys, touch, editTx: (id) => actions.edit({ id }) });
 const B = bank({ ui, head, option, toast, render }, W);
-for (const M of [W, B]) { Object.assign(views, M.views); Object.assign(sheets, M.sheets); Object.assign(actions, M.actions); }
+const K = bulkView({ ui, head, toast, render, giveFile });
+for (const M of [W, B, K]) { Object.assign(views, M.views); Object.assign(sheets, M.sheets); Object.assign(actions, M.actions); }
 actions.side = (d) => { Object.assign(ui, { side: d.v, anCat: null, anGenre: null, trendCat: '', trendMark: '', anPayer: '', anAbout: '' }); render(true); };
 actions['hist-about'] = (d) => { ui.about = d.v; ui.limit = 300; render(true); };
 actions['pl-in'] = (d) => { actions['pl-cat'](d); ui.side = 'in'; };
@@ -1135,6 +1138,7 @@ main.addEventListener('change', async (e) => {
     if (k === 'td-size') { await S.setTidy({ ...S.tidy(), size: Number(el.value) }); ui.tidy.copied.clear(); ui.tidy.view = null; render(true); }
     if (k === 'yearType') { await S.setSetting('yearType', el.value); ui.year = L.yearOf(ui.period, firstMonth()); render(true); toast(`年の区切りを「${firstMonth() === 1 ? '暦年' : '年度'}」にしました`); }
     if (/^bank/.test(k)) return await B.change(el);
+    if (/^bulk/.test(k)) return await K.change(el);
     if (k === 'pack' && el.files[0]) {
       const text = await el.files[0].text(); el.value = '';
       const r = S.readPack(text);
@@ -1169,7 +1173,7 @@ addEventListener('scroll', () => tip.classList.remove('on'), { passive: true });
 
 // ---------- 描画 ----------
 const route = () => { const r = location.hash.slice(2).split('/')[0]; return Object.hasOwn(views, r) ? r : 'home'; };
-const SUB = ['transfer', 'recurring', 'categories', 'marks', 'tidy', 'bank'];
+const SUB = ['transfer', 'recurring', 'categories', 'marks', 'tidy', 'bank', 'bulk'];
 function drawNav(r) {
   const a = (id, ic, l, cls = '') => h`<a href="#/${id}" class="${cls}" ${r === id || (id === 'settings' && SUB.includes(r) && !(innerWidth >= 820 && r === 'recurring')) ? raw('aria-current="page"') : ''}>${icon(ic)}${l}</a>`;
   nav.innerHTML = h`<span class="brand">家計簿</span>${a('home', 'home', 'ホーム', S.pending().length || W.waiting() ? 'has' : '')}${a('history', 'list', '履歴')}<button class="add" data-a="add">${icon('plus')}入力</button>${a('pl', 'flow', '収支')}${a('assets', 'bank', '資産')}${a('analysis', 'chart', '分析')}${a('recurring', 'repeat', '繰り返し', 'wide')}${a('settings', 'gear', '設定', 'wide')}`;
