@@ -87,9 +87,17 @@ const earnings = () => W.entries().flatMap((e) => {
   if (e.moved === undefined) return cash ? [one({ categoryId: e.type === 'refund' ? 'y-refund' : 'y-borrow' })] : [];
   return [...(e.amount !== e.moved ? [one({ ...S.interestIn(), amount: e.amount - e.moved })] : []), ...(cash ? [one({ categoryId: 'y-back', amount: e.moved })] : [])];
 });
+// 収入を支払元と名目で絞り込む。選んだ値は「=」の後ろに持ち、「=」だけなら記入のない収入を指す
+const fits = (v, f) => !f || (v || '') === f.slice(1), incFit = (t, payer, about) => fits(t.payer, payer) && fits(t.about, about);
+const BLANK = { payer: '支払元の記入なし', about: '名目なし' };
+function incFilters(payer, about) {
+  const all = S.incomes(); if (!all.length) return '';
+  const sel = (key, name, list, k) => { const by = L.groupSum(list, (t) => t[k] || '').map((g) => [g.key, g.count]).sort((a, b) => !a[0] - !b[0] || b[1] - a[1]); if (ui[key] && !by.some(([v]) => `=${v}` === ui[key])) by.push([ui[key].slice(1), 0]); return h`<select data-i="inc" data-key="${key}" aria-label="${name}で絞り込む">${option('', `${name}: 指定なし`, ui[key] || '')}${by.map(([v, n]) => option(`=${v}`, `${v || BLANK[k]}（${n}件）`, ui[key] || ''))}</select>`; };
+  return h`${sel(payer, '支払元', all, 'payer')}${sel(about, '名目', all.filter((t) => fits(t.payer, ui[payer])), 'about')}`;
+}
 // 分析の画面で、支出と収入のどちらを見ているか
 const isIn = () => ui.side === 'in', sideName = () => (isIn() ? inName() : outName()), sideCats = () => (isIn() ? S.earns() : S.categories());
-const sideAll = () => (isIn() ? earnings() : S.txs()), sideFlows = (tx, r) => (isIn() ? tx : flows(tx, r));
+const sideAll = () => (isIn() ? earnings().filter((t) => !(ui.anPayer || ui.anAbout) || (t.orig.entry === 'income' && incFit(t, ui.anPayer, ui.anAbout))) : S.txs()), sideFlows = (tx, r) => (isIn() ? tx : flows(tx, r));
 // 見方の切り替え。いまどちらで見ているかが、いつも分かるように、どの画面でも上に出す
 const viewSeg = () => h`<div class="seg view-seg" role="group" aria-label="見方">${[['cash', '現金収支'], ['net', '実収支']].map(([v, l]) => h`<button data-a="basis" data-v="${v}" aria-pressed="${String((ui.basis || 'cash') === v)}">${l}</button>`)}</div>`;
 
@@ -165,16 +173,16 @@ const views = {
   history() {
     const opt = (v, l, cur) => h`<option value="${v}" ${v === cur && 'selected'}>${l}</option>`;
     return h`${head('履歴')}${seg('hist', ui.hist, [['list', '月ごと'], ['all', '全期間'], ['cal', 'カレンダー']])}${viewSeg()}
-      <div class="filters"><div class="search"><input type="search" data-i="q" value="${ui.q}" placeholder="お店・品目・メモ・金額で全期間を検索" aria-label="検索"></div>
+      <div class="filters"><div class="search"><input type="search" data-i="q" value="${ui.q}" placeholder="お店・支払元・名目・メモ・金額で全期間を検索" aria-label="検索"></div>
       ${catFilters('cat', 'mark')}
       <select data-i="refund" aria-label="区分で絞り込む">${opt('', '区分: 指定なし', ui.refund)}${Object.entries(REFUND).map(([v, l]) => opt(v, l, ui.refund))}</select>
-      <select data-i="only" aria-label="記録の種類で絞り込む">${[['', '種類: すべて'], ['tx', '支出だけ'], ['income', '収入だけ'], ['move', '資産・借金だけ']].map(([v, l]) => opt(v, l, ui.only))}</select></div>
+      <select data-i="only" aria-label="記録の種類で絞り込む">${[['', '種類: すべて'], ['tx', '支出だけ'], ['income', '収入だけ'], ['move', '資産・借金だけ']].map(([v, l]) => opt(v, l, ui.only))}</select>${incFilters('payer', 'about')}</div>
       <div id="hist">${histBody()}</div>`;
   },
   analysis() {
-    if (isIn() && ui.an === 'mark') ui.an = 'cat';
-    const tabs = h`<div class="seg" role="group" aria-label="支出か収入か">${[['out', '支出'], ['in', '収入']].map(([v, l]) => h`<button data-a="side" data-v="${v}" aria-pressed="${String((ui.side || 'out') === v)}">${l}</button>`)}</div>${seg('an', ui.an, [['cat', 'カテゴリ'], ['trend', '推移'], ['year', '年間表'], ['by', isIn() ? '支払元' : 'お店'], ...(isIn() ? [] : [['mark', 'タグ']])])}`;
-    return h`${head('分析')}${plTabs('analysis')}${viewSeg()}${tabs}${analysis[ui.an]()}`;
+    if (ui.an === (isIn() ? 'mark' : 'about')) ui.an = 'cat';
+    const tabs = h`<div class="seg" role="group" aria-label="支出か収入か">${[['out', '支出'], ['in', '収入']].map(([v, l]) => h`<button data-a="side" data-v="${v}" aria-pressed="${String((ui.side || 'out') === v)}">${l}</button>`)}</div>${seg('an', ui.an, [['cat', 'カテゴリ'], ['trend', '推移'], ['year', '年間表'], ['by', isIn() ? '支払元' : 'お店'], isIn() ? ['about', '名目'] : ['mark', 'タグ']])}`;
+    return h`${head('分析')}${plTabs('analysis')}${viewSeg()}${tabs}${isIn() ? h`<div class="filters two in">${incFilters('anPayer', 'anAbout')}</div>` : ''}${analysis[ui.an]()}`;
   },
   recurring() {
     const rs = S.recurring(), ms = S.reminders(), due = new Set(S.pending().map((r) => r.id)), place = (r) => { const n = S.node(r.subId || r.genreId || r.categoryId); return n ? n.path.map((x) => S.node(x).name).join(' › ') : '未分類'; };
@@ -254,7 +262,7 @@ function catFilters(key, mark) {
   return h`<div class="cat3" role="group" aria-label="カテゴリ">${sel(1, key === 'trendCat' ? sideCats() : [...S.categories(), ...S.earns()])}${sel(2, S.node(path[0])?.kids || [])}${sel(3, S.node(path[1])?.kids || [])}</div>${gs.length && !(key === 'trendCat' && isIn()) ? h`<select data-i="mark" data-key="${mark}" aria-label="集計タグで絞り込む">${option('', '集計タグ: 指定なし', ui[mark])}${gs.map((g) => option(g.id, `${g.parent ? '　' : ''}#${g.name}`, ui[mark]))}</select>` : ''}`;
 }
 // 消したり統合したりしたカテゴリや集計タグの絞り込みは外す
-const checkFilters = () => { for (const k of ['cat', 'trendCat']) if (ui[k] && S.node(ui[k])?.path.at(-1) !== ui[k]) ui[k] = ''; for (const k of ['mark', 'trendMark']) if (ui[k] && !groupName(ui[k])) ui[k] = ''; };
+const checkFilters = () => { for (const k of ['cat', 'trendCat']) if (ui[k] && S.node(ui[k])?.path.at(-1) !== ui[k]) ui[k] = ''; for (const k of ['mark', 'trendMark']) if (ui[k] && !groupName(ui[k])) ui[k] = ''; for (const [k, f] of [['payer', 'payer'], ['anPayer', 'payer'], ['about', 'about'], ['anAbout', 'about']]) if (ui[k] && !S.incomes().some((t) => fits(t[f], ui[k]))) ui[k] = ''; };
 const belongs = (t, id) => [t.categoryId, t.genreId, t.subId, ...t.marks].includes(id);
 function filtered() {
   const q = ui.q.normalize('NFKC').trim().toLowerCase(), qn = q.replace(/[,¥]/g, '');
@@ -272,13 +280,20 @@ function filtered() {
 function others() {
   if (ui.mark || ui.refund || (ui.cat && !S.isEarn(ui.cat))) return [];
   const q = ui.q.normalize('NFKC').trim().toLowerCase(), qn = q.replace(/[,¥]/g, ''), r = q || ui.hist === 'all' ? null : L.periodRange(ui.period);
-  return W.entries().filter((e) => (!ui.cat || [e.categoryId, e.genreId, e.subId].includes(ui.cat)) && (!ui.only || e.entry === ui.only || e.side === ui.only) && (!r || (e.date >= r.start && e.date <= r.end)) && (!q || String(e.amount) === qn || [e.title, e.sub].some((x) => x.normalize('NFKC').toLowerCase().includes(q))));
+  return W.entries().filter((e) => (!(ui.payer || ui.about) || (e.entry === 'income' && incFit(e, ui.payer, ui.about))) && (!ui.cat || [e.categoryId, e.genreId, e.subId].includes(ui.cat)) && (!ui.only || e.entry === ui.only || e.side === ui.only) && (!r || (e.date >= r.start && e.date <= r.end)) && (!q || String(e.amount) === qn || [e.title, e.sub].some((x) => x.normalize('NFKC').toLowerCase().includes(q))));
 }
 // せまい画面のカレンダーでは大きい金額を「56万」のように縮める
 const calNum = (n) => (innerWidth < 820 && Math.abs(n) >= 100000 ? `${Math.round(n / 10000)}万` : n.toLocaleString());
+// 収入だけに絞り込んでいるか。このときは、支出の合計の代わりに収入の合計を出す
+const onlyIn = () => ui.only === 'income' || !!ui.payer || !!ui.about || S.isEarn(ui.cat);
+// 絞り込んだ収入の、名目ごとの合計。押すと、その名目だけにする
+function aboutSums(tx) {
+  const list = tx.filter((t) => t.entry === 'income'), by = L.groupSum(list.map((t) => ({ about: t.about, amount: t.amount })), (t) => t.about || ''); if (ui.about || !(onlyIn() || ui.q.trim()) || !list.some((t) => t.about) || by.length < 2) return '';
+  return h`<section class="card"><h2>名目ごとの収入</h2><div class="rows">${by.map((g) => h`<button class="row" data-a="hist-about" data-v="${`=${g.key}`}"><span class="mid"><span class="t">${g.key || BLANK.about}</span></span><span class="amt num">${yen(g.sum)}<small>${g.count.toLocaleString()}件</small></span></button>`)}</div></section>`;
+}
 function histBody() {
-  const list = ui.only && ui.only !== 'tx' ? [] : filtered(), more = others(), tx = mix(list, more), s = spent(tx), moved = tx.filter((t) => (t.flow || t.refund) && !(t.excluded && !t.entry)), names = L.groupSum(moved.map((e) => ({ name: e.sumName || (e.refund ? REFUND.wait : e.entry ? '実収入に入れない記録' : '実支出に入れない記録'), side: e.side || (e.entry ? 'income' : 'tx'), amount: e.amount })), (e) => `${e.side} ${e.name}`), got = more.reduce((n, e) => n + gained(e), 0), parts = (side) => { const l = cashView() ? names.filter((g) => g.key.startsWith(`${side} `)) : []; return l.length ? `（うち${l.map((g) => `${g.key.slice(side.length + 1)} ${yen(g.sum)}`).join('、')}）` : ''; }, search = !!ui.q.trim() || !!ui.refund || ui.hist === 'all';
-  const sum = h`<p class="sub num" style="margin:0 4px 12px">${ui.refund ? `全期間の「${REFUND[ui.refund]}」 ${tx.length.toLocaleString()}件　合計 ${yen(tx.reduce((n, t) => n + t.amount, 0))}` : `${search ? `全期間 ${tx.length.toLocaleString()}件　` : ''}${ui.only && ui.only !== 'tx' ? '' : `${outName()} ${yen(s)}${parts('tx')}`}${got ? `　${inName()} ${yen(got)}${parts('income')}` : ''}`}</p>`;
+  const list = (ui.only && ui.only !== 'tx') || ui.payer || ui.about ? [] : filtered(), more = others(), tx = mix(list, more), s = spent(tx), moved = tx.filter((t) => (t.flow || t.refund) && !(t.excluded && !t.entry)), names = L.groupSum(moved.map((e) => ({ name: e.sumName || (e.refund ? REFUND.wait : e.entry ? '実収入に入れない記録' : '実支出に入れない記録'), side: e.side || (e.entry ? 'income' : 'tx'), amount: e.amount })), (e) => `${e.side} ${e.name}`), got = more.reduce((n, e) => n + gained(e), 0), parts = (side) => { const l = cashView() ? names.filter((g) => g.key.startsWith(`${side} `)) : []; return l.length ? `（うち${l.map((g) => `${g.key.slice(side.length + 1)} ${yen(g.sum)}`).join('、')}）` : ''; }, search = !!ui.q.trim() || !!ui.refund || ui.hist === 'all';
+  const sum = h`<p class="sub num" style="margin:0 4px 12px">${ui.refund ? `全期間の「${REFUND[ui.refund]}」 ${tx.length.toLocaleString()}件　合計 ${yen(tx.reduce((n, t) => n + t.amount, 0))}` : `${search ? `全期間 ${tx.length.toLocaleString()}件　` : ''}${onlyIn() || (ui.only && ui.only !== 'tx') ? '' : `${outName()} ${yen(s)}${parts('tx')}`}${got ? `${onlyIn() ? '' : '　'}${inName()} ${yen(got)}${parts('income')}` : ''}`}</p>`, by = aboutSums(tx);
   if (ui.hist === 'cal' && !search) {
     const r = L.periodRange(ui.period), by = new Map();
     for (const t of tx) { if (!by.has(t.date)) by.set(t.date, []); by.get(t.date).push(t); }
@@ -291,21 +306,21 @@ function histBody() {
     return h`${periodNav()}${sum}<section class="card"><div class="cal">${[...'日月火水木金土'].map((w) => h`<div class="wd">${w}</div>`)}${cells}</div></section>
       ${day ? h`${dt.length ? txGroups(dt) : h`<p class="sub" style="margin:0 4px 10px">${dlabel(day)}の記録はありません。</p>`}<button class="btn" data-a="add" data-d="${day}">${icon('plus')}この日に入力</button>` : h`<p class="sub">日付を選ぶと、その日の記録が出ます。</p>`}`;
   }
-  if (ui.hist === 'all' && tx.length) return allBody(tx, sum);
-  return h`${search ? '' : periodNav()}${sum}${tx.length ? txGroups(tx.slice(0, ui.limit)) : h`<p class="empty">${search ? '条件に合う記録はありません。' : ui.cat || ui.mark || ui.only ? 'この月には、条件に合う記録はありません。' : 'この月の記録はありません。'}</p>`}${tx.length > ui.limit ? h`<button class="btn" data-a="more">さらに表示</button>` : ''}`;
+  if (ui.hist === 'all' && tx.length) return allBody(tx, sum, by);
+  return h`${search ? '' : periodNav()}${sum}${by}${tx.length ? txGroups(tx.slice(0, ui.limit)) : h`<p class="empty">${search ? '条件に合う記録はありません。' : ui.cat || ui.mark || ui.only || ui.payer || ui.about ? 'この月には、条件に合う記録はありません。' : 'この月の記録はありません。'}</p>`}${tx.length > ui.limit ? h`<button class="btn" data-a="more">さらに表示</button>` : ''}`;
 }
 // 全期間の一覧。月ごとに見出しと合計を付け、1件を1行で並べる。
 // 件数が多くても重くならないように、下まで進んだら続きの月を足す
 let months = [], shownMonths = 0;
 const slimRow = (t) => { if (t.entry) return W.entrySlim(t); const c = S.catMap().get(t.categoryId), low = S.node(t.subId || t.genreId)?.name || c?.name || '未分類', text = [t.place, t.item, t.memo].filter(Boolean).join('・'); return h`<button class="slim ${counts(t) ? '' : 'dim'}" data-a="edit" data-id="${t.id}"><span class="d num">${Number(t.date.slice(8))}日</span><span class="e" style="--c:${color(c)}">${c?.icon || '❔'}</span><span class="x">${text || low}${text && h`<small>${low}</small>`}</span><span class="amt num">${yen(t.amount)}${t.refund && h`<small class="refund ${t.refund}">${REFUND[t.refund]}</small>`}${t.excluded && h`<small>集計外</small>`}${t.flow && h`<small>実支出に入れない</small>`}${t.due && h`<small>${W.dueText(t)}</small>`}</span></button>`; };
-const monthHtml = (m) => h`<section class="mon" data-ym="${m.ym}"><h2><span>${mlabel(m.ym)}</span><small class="num">${m.list.length.toLocaleString()}件　${yen(ui.refund ? m.list.reduce((n, t) => n + t.amount, 0) : spent(m.list))}</small></h2><div class="card">${m.list.map(slimRow)}</div></section>`;
+const monthHtml = (m) => h`<section class="mon" data-ym="${m.ym}"><h2><span>${mlabel(m.ym)}</span><small class="num">${m.list.length.toLocaleString()}件　${yen(ui.refund ? m.list.reduce((n, t) => n + t.amount, 0) : onlyIn() ? m.list.reduce((n, t) => n + gained(t), 0) : spent(m.list))}</small></h2><div class="card">${m.list.map(slimRow)}</div></section>`;
 // 次に表示する月。表示した件数が ui.limit を超えるまで進める
 function nextMonths() { const from = shownMonths; let n = months.slice(0, from).reduce((s, m) => s + m.list.length, 0); while (shownMonths < months.length && n < ui.limit) n += months[shownMonths++].list.length; return months.slice(from, shownMonths).map(monthHtml); }
-function allBody(tx, sum) {
+function allBody(tx, sum, names) {
   const by = new Map(); for (const t of tx) { const ym = t.date.slice(0, 7); if (!by.has(ym)) by.set(ym, []); by.get(ym).push(t); }
   months = [...by].map(([ym, list]) => ({ ym, list })); shownMonths = 0;
   const years = [...new Set(months.map((m) => m.ym.slice(0, 4)))];
-  return h`<div class="all-top">${sum}${years.length > 1 ? h`<select data-i="jump" aria-label="年を選んで移動">${option('', '年へ移動', '')}${years.map((y) => option(y, `${y}年`, ''))}</select>` : ''}</div><div id="months">${nextMonths()}</div>`;
+  return h`<div class="all-top">${sum}${years.length > 1 ? h`<select data-i="jump" aria-label="年を選んで移動">${option('', '年へ移動', '')}${years.map((y) => option(y, `${y}年`, ''))}</select>` : ''}</div>${names}<div id="months">${nextMonths()}</div>`;
 }
 function growMonths() {
   const el = $('#months'); if (!el || shownMonths >= months.length || el.getBoundingClientRect().bottom > innerHeight * 3) return;
@@ -333,12 +348,13 @@ function yearTrend(tx) {
 // 推移の棒を分ける内訳。大カテゴリなら中カテゴリごと、中カテゴリなら小カテゴリごと。
 // 色は全期間の金額が多い7つに付け、残りは「そのほか」にまとめる。月や年を変えても同じカテゴリは同じ色のまま
 function trendParts(n) {
-  if (!n || n.path.length > 2 || !n.kids.length) return null;
-  const key = n.path.length === 1 ? 'genreId' : 'subId', none = `${n.path.length === 1 ? '中' : '小'}カテゴリなし`;
-  const size = new Map(L.groupSum(sideAll().filter((t) => belongs(t, n.id)), (t) => t[key]).map((g) => [g.key, Math.abs(g.sum)]));
-  const used = [...n.kids, { id: '', name: none }].filter((k) => size.has(k.id)), top = used.length > 8 ? new Set([...used].sort((a, b) => size.get(b.id) - size.get(a.id)).slice(0, 7).map((k) => k.id)) : null;
+  // 収入は、下の階層がないカテゴリや、支払元だけを選んだときに、名目ごとに分ける
+  const deep = n && n.path.length < 3 && n.kids.length, mine = sideAll().filter((t) => !n || belongs(t, n.id)), about = !deep && isIn() && (n || ui.anPayer) && mine.some((t) => t.about); if (!deep && !about) return null;
+  const key = about ? 'about' : n.path.length === 1 ? 'genreId' : 'subId', none = about ? BLANK.about : `${n.path.length === 1 ? '中' : '小'}カテゴリなし`, of = (t) => t[key] || '';
+  const size = new Map(L.groupSum(mine, of).map((g) => [g.key, Math.abs(g.sum)]));
+  const used = [...(about ? [...size.keys()].filter(Boolean).map((v) => ({ id: v, name: v })) : n.kids), { id: '', name: none }].filter((k) => size.has(k.id)), top = used.length > 8 ? new Set([...used].sort((a, b) => size.get(b.id) - size.get(a.id)).slice(0, 7).map((k) => k.id)) : null;
   let i = 0; const items = used.map((k) => ({ id: k.id, name: k.name, color: !top || top.has(k.id) ? `var(--c${++i})` : '' }));
-  const sums = (list) => new Map(groupSum(list, (t) => t[key]).map((g) => [g.key, g]));
+  const sums = (list) => new Map(groupSum(list, of).map((g) => [g.key, g]));
   // 棒の内訳。まとめた分は1つにする
   const split = (list) => { const m = sums(list), rest = items.filter((k) => !k.color); return [...items.filter((k) => k.color).map((k) => ({ ...k, value: m.get(k.id)?.sum || 0 })), ...(rest.length ? [{ name: 'そのほか', color: OTHER, value: rest.reduce((s, k) => s + (m.get(k.id)?.sum || 0), 0) }] : [])]; };
   return { items, sums, split };
@@ -349,7 +365,7 @@ function trendLegend(parts, list, n) {
   const m = parts.sums(list), rows = parts.items.filter((k) => m.has(k.id)).sort((a, b) => !a.color - !b.color || m.get(b.id).sum - m.get(a.id).sum), folded = rows.some((k) => !k.color);
   return h`<div class="legend-rows" style="margin-top:8px">${rows.map((k) => {
     const inner = h`<i class="sw" style="--c:${k.color || OTHER}"></i><span class="mid"><span class="t">${k.name}</span></span><span class="amt num">${yen(m.get(k.id).sum)}<small>${m.get(k.id).count.toLocaleString()}件</small></span>`;
-    return k.id && S.node(k.id).kids.length ? h`<button class="row" data-a="trend-cat" data-id="${k.id}">${inner}</button>` : h`<div class="row">${inner}</div>`;
+    return k.id && S.node(k.id)?.kids.length ? h`<button class="row" data-a="trend-cat" data-id="${k.id}">${inner}</button>` : h`<div class="row">${inner}</div>`;
   })}</div>${folded ? h`<p class="sub" style="margin-top:12px">灰色の印は、グラフでは「そのほか」に1つにまとめています。</p>` : ''}`;
 }
 const months12 = () => Array.from({ length: 12 }, (_, i) => L.addMonths(ui.period, i - 11));
@@ -384,17 +400,17 @@ const analysis = {
     if (cat) {
       // 大カテゴリ → 中カテゴリ → 小カテゴリの順に掘り下げる
       const mid = ui.anGenre && S.node(ui.anGenre)?.path[0] === cat.id ? S.node(ui.anGenre) : null, key = mid ? 'subId' : 'genreId';
-      const inCat = tx.filter((t) => (mid ? t.genreId === mid.id : t.categoryId === cat.id)), gs = groupSum(inCat, (t) => t[key]), st = spent(inCat), base = L.positiveSum(gs);
+      const inCat = tx.filter((t) => (mid ? t.genreId === mid.id : t.categoryId === cat.id)), gs = groupSum(inCat, (t) => t[key]), st = spent(inCat), base = L.positiveSum(gs), about = isIn() && inCat.some((t) => t.about) ? groupSum(inCat, (t) => t.about || '') : [];
       return h`${spanNav()}<section class="card"><header><h2>${cat.icon} ${cat.name}${mid && ` › ${mid.name}`}</h2>${mid ? h`<button class="btn sm" data-a="an-genre" data-id="">${cat.name}へ戻る</button>` : h`<button class="btn sm" data-a="an-cat" data-id="">すべてのカテゴリへ</button>`}</header><p class="num" style="font-size:1.5rem;font-weight:700">${yen(st)}</p>${mid && !mid.kids.length ? '' : h`<div class="rows" style="margin-top:8px">${gs.map((g) => {
         const n = S.node(g.key), open = !mid && n, inner = h`<span class="mid"><span class="t">${n?.name || `${mid ? '小' : '中'}カテゴリなし`}</span><span class="bar" style="display:block;--c:${color(cat)}"><i style="width:${Math.max(0, L.percent(g.sum, base))}%"></i></span></span><span class="amt num">${yen(g.sum)}<small>${g.count}件</small></span>`;
         return open ? h`<button class="row" data-a="an-genre" data-id="${n.id}">${inner}</button>` : h`<div class="row">${inner}</div>`;
-      })}</div>`}</section>${txGroups(inCat.slice(0, ui.limit).map((t) => t.orig || t))}${inCat.length > ui.limit ? h`<button class="btn" data-a="more">さらに表示</button>` : ''}`;
+      })}</div>`}${about.length ? h`<h2 style="margin-top:14px">名目ごと</h2><div class="rows">${about.map((g) => h`<div class="row"><span class="mid"><span class="t">${g.key || BLANK.about}</span><span class="bar" style="display:block;--c:${color(cat)}"><i style="width:${Math.max(0, L.percent(g.sum, L.positiveSum(about)))}%"></i></span></span><span class="amt num">${yen(g.sum)}<small>${g.count}件</small></span></div>`)}</div>` : ''}</section>${txGroups(inCat.slice(0, ui.limit).map((t) => t.orig || t))}${inCat.length > ui.limit ? h`<button class="btn" data-a="more">さらに表示</button>` : ''}`;
     }
     return h`${spanNav()}${gs.length ? h`<div class="grid2"><div><section class="card">${catDonut(gs, sideName(), total)}</section></div><div><section class="card"><div class="rows">${gs.map((g) => catBar(g, L.positiveSum(gs)))}</div></section></div></div>` : h`<p class="empty">この期間の${sideName()}はありません。</p>`}`;
   },
   trend() {
     const yearly = ui.trend === 'year', n = S.node(ui.trendCat), mark = ui.trendMark, all = n || mark ? sideAll() : sideFlows(sideAll()), tx = all.filter((t) => (!n || (belongs(t, n.id) && !t.refund && !t.flow)) && (!mark || belongs(t, mark))); // カテゴリを選んだときは、カテゴリの画面と同じく、立替払いを入れない
-    const name = [n && n.path.map((x) => S.node(x).name).join(' › '), mark && `#${groupName(mark)}`].filter(Boolean).join(' ・ ') || sideName(), fill = n ? color(S.catMap().get(n.path[0])) : 'var(--c1)';
+    const name = [n && n.path.map((x) => S.node(x).name).join(' › '), mark && `#${groupName(mark)}`, isIn() && ui.anPayer && (ui.anPayer.slice(1) || BLANK.payer), isIn() && ui.anAbout && (ui.anAbout.slice(1) || BLANK.about)].filter(Boolean).join(' ・ ') || sideName(), fill = n ? color(S.catMap().get(n.path[0])) : 'var(--c1)';
     const data = yearly ? yearTrend(tx) : months12().map((ym) => ({ name: mlabel(ym), label: `${Number(ym.slice(5))}月`, list: L.inRange(tx, L.periodRange(ym)) })).map((d) => ({ ...d, payment: spent(d.list) }));
     const parts = trendParts(n), bars = data.map((d) => ({ ...d, ...(parts && { stack: parts.split(d.list) }) }));
     // 途中の年を入れると平均が低く出るので、1年分そろった年だけで平均する
@@ -414,9 +430,12 @@ const analysis = {
     const byCat = [...sideCats(), { id: '', name: '未分類' }, ...Object.values(FLOWS)].map((c) => [c.name, maps.map((m) => m.get(c.id) || 0)]).filter(([, a]) => a.some(Boolean)).map(([n, a]) => rowOf(n, a));
     return h`${yearNav()}<section class="card"><div class="scroll"><table><thead><tr><th>円</th>${ms.map((m) => h`<th scope="col">${Number(m.slice(5))}月</th>`)}<th scope="col">合計</th></tr></thead><tbody>${rowOf(sideName(), tot, 'sum')}${byCat}</tbody></table></div></section>`;
   },
-  by() {
-    const gs = groupSum(spanTx(), (t) => t.place || ''), base = L.positiveSum(gs);
-    return h`${spanNav()}${gs.length ? h`<section class="card"><div class="rows">${gs.map((g) => h`<div class="row"><span class="mid"><span class="t">${g.key || (isIn() ? '支払元の記入なし' : 'お店の記入なし')}</span><span class="bar" style="display:block;--c:var(--c1)"><i style="width:${Math.max(0, L.percent(g.sum, base))}%"></i></span></span><span class="amt num">${yen(g.sum)}<small>${g.count}件</small></span></div>`)}</div></section>` : h`<p class="empty">この期間の記録はありません。</p>`}`;
+  about() { return analysis.by('about'); },
+  by(k = 'place') {
+    const tx = spanTx(), none = k === 'about' ? BLANK.about : isIn() ? BLANK.payer : 'お店の記入なし', gs = groupSum(tx, (t) => t[k] || ''), base = L.positiveSum(gs);
+    // 収入は、支払元の下に名目ごと、名目の下に支払元ごとの内訳を出す
+    const other = k === 'about' ? 'place' : 'about', inner = (key) => { const list = isIn() ? tx.filter((t) => (t[k] || '') === key) : []; return list.some((t) => t[other]) ? groupSum(list, (t) => t[other] || '') : []; };
+    return h`${spanNav()}${gs.length ? h`<section class="card"><div class="rows">${gs.map((g) => h`<div class="row"><span class="mid"><span class="t">${g.key || none}</span><span class="bar" style="display:block;--c:var(--c1)"><i style="width:${Math.max(0, L.percent(g.sum, base))}%"></i></span>${inner(g.key).map((n) => h`<span class="s wrap num">${n.key || (other === 'about' ? BLANK.about : BLANK.payer)} ${yen(n.sum)}（${n.count}件）</span>`)}</span><span class="amt num">${yen(g.sum)}<small>${g.count}件</small></span></div>`)}</div></section>` : h`<p class="empty">この期間の記録はありません。</p>`}`;
   },
 };
 
@@ -555,7 +574,7 @@ const option = (v, l, cur) => h`<option value="${v}" ${v === cur && 'selected'}>
 // カテゴリを移すときに影響する記録。絞り込んで選び、記録ごとに別の移し先を付けられる
 // そのカテゴリと同じ側（支出か収入）の、大カテゴリと記録
 const catsOf = (id) => (S.isEarn(id) ? S.earns() : S.categories());
-const recsOf = (id) => (S.isEarn(id) ? S.incomes().map((t) => ({ ...t, place: t.payer || '', item: '' })) : S.txs());
+const recsOf = (id) => (S.isEarn(id) ? S.incomes().map((t) => ({ ...t, place: t.payer || '', item: t.about || '' })) : S.txs());
 const affected = (f) => recsOf(f.id).filter((t) => t[KEYS[f.level]] === f.id);
 const shown = (f) => affected(f).filter((t) => !f.by || (f.by[0] === 'p' ? t.place : t[KEYS[f.level + 1]]) === f.by.slice(1));
 const pathName = (ids) => { const p = ids.filter(Boolean).map((id) => S.node(id)); return `${p[0].icon} ${p.map((n) => n.name).join(' › ')}`; };
@@ -988,7 +1007,8 @@ const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, 
 const B = bank({ ui, form: () => form, head, field, option, shell, toast, render, openSheet, closeSheet, confirmSheet, seg }, W);
 for (const M of [W, B]) { Object.assign(views, M.views); Object.assign(sheets, M.sheets); Object.assign(actions, M.actions); }
 Object.assign(W.submits, B.submits);
-actions.side = (d) => { Object.assign(ui, { side: d.v, anCat: null, anGenre: null, trendCat: '', trendMark: '' }); render(true); };
+actions.side = (d) => { Object.assign(ui, { side: d.v, anCat: null, anGenre: null, trendCat: '', trendMark: '', anPayer: '', anAbout: '' }); render(true); };
+actions['hist-about'] = (d) => { ui.about = d.v; ui.limit = 300; render(true); };
 actions['pl-in'] = (d) => { actions['pl-cat'](d); ui.side = 'in'; };
 actions['pl-cat'] = (d) => { ui.side = 'out'; ui.anCat = d.id || null; ui.anGenre = null; ui.an = 'cat'; go('analysis'); };
 async function run(name, data) { try { await actions[name]?.(data); } catch (e) { console.error(e); toast(e.message || '処理できませんでした'); } }
@@ -1021,6 +1041,7 @@ main.addEventListener('input', (e) => { if (e.target.dataset.i === 'q') { ui.q =
   if (e.target.dataset.i === 'td-paste') { ui.tidy.paste = e.target.value; } });
 main.addEventListener('change', async (e) => {
   const el = e.target, k = el.dataset.i;
+  if (k === 'inc') { ui[el.dataset.key] = el.value; ui.limit = 300; render(true); return; }
   if (k === 'refund' || k === 'only') { ui[k] = el.value; ui.limit = 300; $('#hist').innerHTML = histBody(); return; }
   try {
     // 上の階層を選び直すと、下の階層は選び直しになる。空に戻すと、1つ上の階層までで絞り込む
@@ -1074,7 +1095,7 @@ function render(keep) {
   checkFilters(); drawNav(r); main.innerHTML = views[r]();
   scrollTo(0, keep === true ? y : 0);
 }
-addEventListener('hashchange', () => { if (!ui.period) return; if (route() !== 'analysis') ui.anCat = ui.anGenre = ui.anMark = null; closeSheet(); render(); });
+addEventListener('hashchange', () => { if (!ui.period) return; if (route() !== 'analysis') ui.anCat = ui.anGenre = ui.anMark = ui.anPayer = ui.anAbout = null; closeSheet(); render(); });
 const typing = () => main.contains(document.activeElement) && document.activeElement.matches('input,select,textarea');
 S.subscribe((what) => {
   if (what === 'data') { if (!typing()) render(true); }

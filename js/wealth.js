@@ -17,6 +17,8 @@ const FORMS = ['定期預金', '債券', '人に貸したお金', 'そのほか'
 export function wealth(x) {
   const { ui, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, plTabs, catPicker, amountBox, padKeys, touch } = x;
   const form = () => x.form();
+  // 名目は、同じ支払元・同じカテゴリの収入を区別するための、自由な文字
+  const abouts = () => [...new Set([...S.incomes()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((t) => t.about).filter(Boolean))].slice(0, 50);
   const payers = () => [...new Set([...S.incomes()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((t) => t.payer).filter(Boolean))].slice(0, 30);
   // 収入のアイコンと、「勤労収入 › 給与」のような名前
   const incOf = (t) => { const c = S.catMap().get(t.categoryId); return { icon: c?.icon || '💰', name: [t.categoryId, t.genreId, t.subId].map((id) => id && S.node(id)?.name).filter(Boolean).join(' › ') || '未分類' }; };
@@ -131,7 +133,7 @@ export function wealth(x) {
   // excluded を付け、支出の合計には入らないようにする
   function entries() {
     const log = new Map(S.money(FAR).log.map((e) => [e.r.id, e])), out = [], g = (v, name = '損益') => (v ? `${name} ${signed(v)}` : '');
-    for (const t of S.incomes()) { const c = incOf(t), a = t.stockId && asset(t.stockId); out.push({ ...t, entry: 'income', icon: c.icon, title: c.name, sub: [t.payer, a && label(a), t.flow && '実収入に入れない', t.memo], value: `+${yen(t.amount)}`, act: 'income-edit' }); }
+    for (const t of S.incomes()) { const c = incOf(t), a = t.stockId && asset(t.stockId); out.push({ ...t, entry: 'income', icon: c.icon, title: c.name, sub: [t.payer, t.about, a && label(a), t.flow && '実収入に入れない', t.memo], value: `+${yen(t.amount)}`, act: 'income-edit' }); }
     for (const a of S.assets()) {
       if (a.type === 'stock' && !a.opening) continue;
       const v = a.type === 'stock' ? a.opening.book : a.amount, name = a.opening ? { debt: '前からの借金', deposit: '前から預けていたお金', stock: '前から持っていた株' }[a.type] : { debt: '借入', deposit: a.form === FORMS[0] ? '定期預金の預け入れ' : '預けた・貸した' }[a.type], bor = a.type === 'debt' && !a.opening, dep = a.type === 'deposit' && !a.opening;
@@ -239,6 +241,7 @@ export function wealth(x) {
     income(f) {
       return shell(f.id ? '収入を編集' : '入力', h`${f.id ? '' : kindSeg('income')}${amountBox(f)}${dateField(f)}${splitPick(f)}${catPicker(f)}
         ${field('支払元', h`<input data-f="payer" value="${f.payer || ''}" list="payers" placeholder="任意。例: 勤務先の名前" autocomplete="off"><datalist id="payers">${payers().map((v) => h`<option value="${v}">`)}</datalist>`)}
+        ${field('名目', h`<input data-f="about" value="${f.about || ''}" list="abouts" placeholder="任意。例: 出張手当" autocomplete="off"><datalist id="abouts">${abouts().map((v) => h`<option value="${v}">`)}</datalist>`)}
         ${field('メモ', memoInput(f.memo || ''))}${INC_NOTE[kindOf(f)] ? note(INC_NOTE[kindOf(f)]) : ''}`,
       f.pad ? padKeys() : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="inc-del">削除</button>` : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`);
     },
@@ -292,9 +295,9 @@ export function wealth(x) {
     async income(f) {
       if (!okMoney(f.expr)) return false;
       if (!L.isDate(f.date)) return stop('日付を入力してください');
-      const id = f.id || S.uid(), amount = num(f.expr), payer = (f.payer || '').trim(), was = f.id && S.record(f.id).data;
+      const id = f.id || S.uid(), amount = num(f.expr), payer = (f.payer || '').trim(), about = (f.about || '').trim(), was = f.id && S.record(f.id).data;
       if (!f.categoryId) return stop('カテゴリを選んでください');
-      const { payer: _, flow: __, ...rest } = was || {}, list = [{ id, kind: 'income', data: { ...rest, tags: [f.categoryId, f.genreId, f.subId, ...(f.own || [])].filter(Boolean), amount, date: f.date, memo: (f.memo || '').trim(), createdAt: was?.createdAt || Date.now(), ...(payer && { payer }), ...(f.flow && { flow: true }) } }];
+      const { payer: _, about: ___, flow: __, ...rest } = was || {}, list = [{ id, kind: 'income', data: { ...rest, tags: [f.categoryId, f.genreId, f.subId, ...(f.own || [])].filter(Boolean), amount, date: f.date, memo: (f.memo || '').trim(), createdAt: was?.createdAt || Date.now(), ...(payer && { payer }), ...(about && { about }), ...(f.flow && { flow: true }) } }];
       // 以前の画面で一緒に記録した税金などは、そのまま残す。日付だけは収入に合わせる
       if (was && was.date !== f.date) for (const t of S.deductions(id)) if (t.date === was.date) list.push({ id: t.id, kind: 'tx', data: { ...S.record(t.id).data, date: f.date } });
       await put(list); if (!f.id) ui.period = L.periodOf(f.date);
@@ -449,7 +452,7 @@ export function wealth(x) {
 
   // ---------- 保存していない変更の一覧に出す文字 ----------
   const facts = {
-    income: (d) => [['カテゴリ', incOf(S.describe(d)).name], ['支払元', d.payer], ['金額', yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['区分', d.flow ? '実収入に入れない' : '実収入'], ['メモ', d.memo]],
+    income: (d) => [['カテゴリ', incOf(S.describe(d)).name], ['支払元', d.payer], ['名目', d.about], ['金額', yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['区分', d.flow ? '実収入に入れない' : '実収入'], ['メモ', d.memo]],
     asset: (d) => [['名前', d.name], ['金額', d.type === 'stock' ? (d.opening ? yen(d.opening.book) : '') : yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['口座', ACCT[d.acct]], ['借入元', d.lender], ['毎月の返済', d.monthly ? `${dayName(d.day)}に${yen(d.monthly)}` : ''], ['戻る予定', d.due?.replace(/-/g, '/')]],
     move: (d) => [['金額', yen(d.amount)], ['日付', d.date?.replace(/-/g, '/')], ['税金', d.tax ? yen(d.tax) : ''], ['残り', d.left !== undefined ? yen(d.left) : '']],
   };
