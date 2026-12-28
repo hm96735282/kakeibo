@@ -285,3 +285,5 @@ div.sumline{display:flex;align-items:center;justify-content:space-between;gap:12
 .trip{margin:0}.tr{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.tr dt{flex:none;width:76px;color:var(--ink2);font-size:.88rem}.tr dd{margin:0;flex:1;min-width:0;white-space:pre-line;overflow-wrap:anywhere}
 .sh-foot.wrap{flex-wrap:wrap}.sh-foot.wrap .btn{flex:1 1 40%}
 .ptable td small{display:block;font-size:.72rem;color:var(--ink2);white-space:normal}
+.all-top .picks{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}.btn.else{width:100%;margin:0 0 10px}
+@media(max-width:819px){.all-top{display:block}.all-top .picks{margin-top:8px}}
