@@ -11,8 +11,8 @@
 //           売った { type: 'sell', assetId, amount, tax, held, sold }（held と sold は一部だけのとき）
 //           時価   { type: 'value', assetId, amount, rate }（預けたお金や債券では、年末の額。rate なし）    合わせた { type: 'set', amount: 実際の額 }（以前の画面で入れたものだけ。口座の残高は入力しない）
 // start: { date, at, cash }  使い始めた日と、そのときの「預金・現金」
-// 立替払い（refund の付いた支出）は、同じ額があとで戻るものとみなし、支出にも預金・現金にも数えない。戻った分は記録しない。
-// lent: true なら（設定で「含める」を選んだとき）預金・現金から引き、同じ額を立替払いの合計（s.lent）に入れる。純資産はどちらでも変わらない
+// 立替払い（refund の付いた支出）は、行われなかったものとして数えない。戻った分は記録しない。
+// lent: true なら（設定で「含める」を選んだとき）ふつうの実支出として数え、預金・現金と純資産から引く。どちらでも、あとで戻る資産としては数えない
 //           払った { type: 'pay', assetId: 支出のID, amount: 元の額のうち払った分, part }  手数料は別の支出（fee-<ID>）にする
 //           払わないことにした { type: 'waive', assetId: 支出のID, amount }
 // due: true の支出は、まだ払っていない。預金・現金は減らさず、同じ額の負債（type: 'due'）にする
@@ -38,7 +38,7 @@ const byTime = (a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.at
 
 // until までの動きを順にたどり、残高と、動きの一覧（log）を返す
 export function run({ start, txs = [], incomes = [], assets = [], moves = [], lent = false }, until) {
-  const s = { cash: start?.cash || 0, lent: 0, gone: 0, items: new Map() }, log = [];
+  const s = { cash: start?.cash || 0, gone: 0, items: new Map() }, log = [];
   if (!start || until < start.date) return { ...s, started: false, log, ...totals(s) };
   const from = { date: start.date, at: start.at };
   const items = new Map(assets.map((a) => [a.id, a]));
@@ -55,7 +55,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
     const e = { date, kind, r, cash: 0, inc: 0, exp: 0, gain: 0, adj: 0, open: 0 }, a = items.get(r.assetId), it = s.items.get(r.assetId);
     if (a?.type === 'deposit') e.form = a.form;
     if (kind === 'tx' && r.due) { e.exp = r.amount; s.items.set(r.id, { id: r.id, type: 'due', left: r.amount }); }
-    else if (kind === 'tx') { if (!r.refund) { e.cash = -r.amount; e.exp = r.amount; } else if (lent) { e.cash = -r.amount; s.lent += r.amount; } }
+    else if (kind === 'tx') { if (r.refund && !lent) continue; e.cash = -r.amount; e.exp = r.amount; }
     else if (kind === 'income' && r.gift) { s.gone += r.amount; continue; } // 設定で含めない仕送り。なかったものとし、除いた合計だけを残す
     else if (kind === 'income') { e.cash = e.inc = r.amount; }
     else if (kind === 'refund') continue; // 以前の画面で入れた「立替の戻り」。立替払いを数えないので、戻りも数えない
@@ -99,7 +99,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
 }
 function totals(s) {
   const of = (type) => [...s.items.values()].filter((x) => x.type === type).reduce((n, x) => n + (type === 'stock' ? x.book : x.left), 0);
-  const deposit = of('deposit'), stock = of('stock'), due = of('due'), debt = of('debt') + due, assets = s.cash + s.lent + deposit + stock;
+  const deposit = of('deposit'), stock = of('stock'), due = of('due'), debt = of('debt') + due, assets = s.cash + deposit + stock;
   return { deposit, stock, due, debt, assets, net: assets - debt };
 }
 // 期間の中の合計。純資産の増減 = 収入 − 支出 + 損益 + 合わせた分 + あとから登録した分
@@ -119,7 +119,7 @@ export function statement(log, start, end) {
     const { kind, r } = e, move = (k, v) => v && s.others.set(k, (s.others.get(k) || 0) + v);
     if (e.gain) s.gains.push(e);
     if (kind === 'income') s.incomes.push(r);
-    else if (kind === 'tx') { if (r.refund) move('lent', e.cash); else s.expenses.push(r); }
+    else if (kind === 'tx') s.expenses.push(r);
     else if (kind === 'open' && r.type === 'debt') { if (e.cash) s.loans.push(r); }
     else if (kind === 'more') s.loans.push(r);
     else if (kind === 'repay') { if (e.cash) s.repaid.push({ ...r, amount: -e.cash }); }
