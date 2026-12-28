@@ -24,7 +24,7 @@ import {
 } from './assets.js';
 import { touch } from './dom.js';
 import { dueBase, dueGroups, duesOf, payError, payInit, payPlan } from './dues.js';
-import { amountBox, catPicker, dateInput, entered, goods, inputDate, markPicker, memoInput, padKeys } from './fields.js';
+import { amountBox, brokerPick, catPicker, dateInput, entered, goods, inputDate, markPicker, memoInput, padKeys } from './fields.js';
 import { h } from './html.js';
 import { formSide, kindSeg, splitOf, splitPick } from './kinds.js';
 import { FAR, signed, sum, today, yen } from './lib.js';
@@ -261,7 +261,7 @@ const MOVES = {
   waive: (f) =>
     h`${which(f, openItems('due'), 'どの分')}${textLine('払わないことにする額', yen(f.id ? num(f.amount) : before(f)?.left || 0), '', 'flat')}${dateField(f)}${note('追納の期限が過ぎたときなどに使います。負債から外し、実収支ではその分を戻します。預金・現金は変わりません。')}`,
   lend: (f) =>
-    h`${field('名前', h`<input data-f="name" value="${f.name || ''}" placeholder="例: ${{ bond: 'みほん国債', loan: '友人Aへの貸付' }[formOf(f.form).out] || 'みほん銀行の定期預金'}" autocomplete="off">`)}${dateField(f, 'due', '戻る予定日')}${shared(f)}${note(f.opening ? '登録しても、預金・現金と収支は変わりません。' : `預金・現金から移します。収支では、実支出とは分けて、「${formOf(f.form).outName}」として出します。`)}${note('戻る予定日は任意です。入れると、ホームの「これからの予定」に出します。')}${toValues(f.id)}${past(f)}`,
+    h`${field('名前', h`<input data-f="name" value="${f.name || ''}" placeholder="例: ${{ bond: 'みほん国債', loan: '友人Aへの貸付' }[formOf(f.form).out] || 'みほん銀行の定期預金'}" autocomplete="off">`)}${dateField(f, 'due', '戻る予定日')}${brokerPick(f)}${shared(f)}${note(f.opening ? '登録しても、預金・現金と収支は変わりません。' : `預金・現金から移します。収支では、実支出とは分けて、「${formOf(f.form).outName}」として出します。`)}${note('戻る予定日は任意です。入れると、ホームの「これからの予定」に出します。')}${toValues(f.id)}${past(f)}`,
   back: (f) =>
     openForm(f).length || f.id
       ? h`${which(f, openForm(f), 'どれ')}${choice(f, 'part', [
@@ -449,7 +449,8 @@ Object.assign(submits, {
     render(true);
   },
   stockname: async (f) => {
-    const { id, ...data } = asset(f.id),
+    const { id } = f,
+      { data } = S.record(id),
       name = f.name.trim();
     if (!name) return stop('銘柄を入力してください');
     if (sameStock(f, name)) return stop('同じ銘柄と口座が、もう登録されています');

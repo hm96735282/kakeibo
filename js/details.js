@@ -4,6 +4,7 @@ import * as M from './money.js';
 import * as S from './store.js';
 import { asset, assetName, balances, duePays, itemOf, openItems, rate } from './assets.js';
 import { byForm, dayName } from './balance.js';
+import { seenAssets } from './basis.js';
 import { h } from './html.js';
 import { signed, sum, today, yen } from './lib.js';
 import { ACCT, ALL_FORMS, FORMS, PAY, formOf } from './names.js';
@@ -71,12 +72,12 @@ const DETAILS = {
   },
   deposits(f) {
     const k = ALL_FORMS.find((o) => o.out === f.v) || FORMS[0],
-      list = openItems('deposit').filter((a) => formOf(a.form) === k);
+      list = openItems('deposit').filter((a) => !a.hide && formOf(a.form) === k);
     return [
       k.name,
       h`${bigNum('合計（残り）', byForm(balances(), k))}<div class="rows" style="margin-top:8px">${list.map((a) => h`<button class="row" data-a="asset-edit" data-id="${a.id}"><span class="mid"><span class="t">${a.name}</span><span class="s wrap">${ymd(a.date)}から${a.due ? `・戻る予定 ${ymd(a.due)}` : ''}</span></span><span class="amt num">${yen(itemOf(a.id).left)}</span></button>`)}</div>${folded(
         '全部戻ったもの',
-        S.assets()
+        seenAssets()
           .filter((a) => a.type === 'deposit' && formOf(a.form) === k && a.date <= today() && !(itemOf(a.id)?.left > 0))
           .map((a) => doneRow(a, 'asset-edit', `${ymd(a.date)}に${yen(a.amount)}`)),
       )}${note(k.old ? '前の版で「そのほか」を選んだ記録です。種類は、記録を開いて「区分」から選び直せます。' : `「入力」の区分「${k.outName}」と「${k.backName}」で記録します。`)}`,

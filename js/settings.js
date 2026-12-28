@@ -34,12 +34,24 @@ Object.assign(views, {
         ],
         S.giftOut() ? '1' : '',
       )}</div><p class="sub">${S.giftOut() ? '仕送りは、最初からなかったものとして計算します。預金・現金と純資産は、これまでの仕送りの合計だけ少なくなります。記録は消えず、「含める」に戻すと元の額に戻ります。' : 'ほかの収入と同じように数えます。'}</p></section>
+      <section class="card"><h2>証券会社との取引を含める</h2><p class="sub" style="margin:6px 0 12px">株式や投資信託の売買、時価、配当などを、収支と資産に含めるかどうかを選びます。</p><div class="seg" role="group" aria-label="証券会社との取引を含める" style="margin-bottom:10px">${choices(
+        'broker-out',
+        [
+          ['', '含める'],
+          ['1', '含めない'],
+        ],
+        S.brokerOut() ? '1' : '',
+      )}</div><p class="sub">${S.brokerOut() ? '証券会社との取引は、最初からなかったものとして計算します。記録は「履歴」に残り、「含める」に戻すと元の額に戻ります。' : 'ほかの記録と同じように数えます。'}株式、投資信託、配当は、はじめから証券会社との取引として扱います。債券、利息、税金は、記録ごとに選べます。</p></section>
       <section class="card"><div class="rows">${item('csv', 'flow', 'CSVで入れる', '収入、支出、資産、未払いをまとめて')}${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
       <section class="card"><div class="rows">${item('transfer', 'swap', '保存と受け渡し', `ファイルへの保存・読み込みと、${S.isMac ? 'iPhone' : 'Mac'}との受け渡し`)}</div></section>`;
   },
 });
 
 Object.assign(actions, {
+  'broker-out': async (d) => {
+    await S.setSetting('brokerOut', !!d.v);
+    render(true);
+  },
   'gift-out': async (d) => {
     await S.setSetting('giftOut', !!d.v);
     render(true);

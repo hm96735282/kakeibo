@@ -6,12 +6,13 @@ import { h, raw } from './html.js';
 import { today, yen } from './lib.js';
 import { RATE } from './money.js';
 import { ACCT } from './names.js';
+import { compareHeld, isRakuten, readReport, statementRows } from './rakuten.js';
 import { actions, changed, typed, views } from './registry.js';
 import { render } from './screen.js';
 import { earnMaker } from './tagedit.js';
 import { LOAN_ID } from './tags.js';
-import { giveFile, onFile } from './transfer.js';
-import { catPath, head, toast, ui } from './ui.js';
+import { giveFile, onFiles } from './transfer.js';
+import { catPath, head, option, toast, ui } from './ui.js';
 
 const CHANGED = {
   tags: 'カテゴリ',
@@ -30,7 +31,19 @@ const CHANGED = {
   loan: 'カテゴリ',
 };
 const st = () =>
-  (ui.csv ??= { rows: null, name: '', skipped: 0, unknown: [], picks: new Map(), undo: null, paste: '', memo: false, error: '' });
+  (ui.csv ??= {
+    rows: null,
+    name: '',
+    skipped: 0,
+    unknown: [],
+    picks: new Map(),
+    undo: null,
+    paste: '',
+    memo: false,
+    error: '',
+    reports: null,
+    links: new Map(),
+  });
 const stored = (list) => list.map((t) => ({ id: t.id, ...S.record(t.id).data }));
 const ctx = () => ({
   start: S.start(),
@@ -49,6 +62,8 @@ const ctx = () => ({
   catOf: (t) => catPath(S.describe(t)),
   earnMaker: earnMaker,
 });
+// 楽天証券の報告書は、銘柄の結び付けを変えるたびに行を作り直す
+const made = (u) => (u.reports ? statementRows(u.reports, ctx(), u.links) : { rows: u.rows });
 const md = (d) => d.replace(/-/g, '/');
 // カテゴリを「大 > 中 > 小」の形で並べる。いちばん下の段だけ
 const paths = (cats) =>
@@ -60,7 +75,23 @@ const memo = () => claudeMemo(paths(S.categories()), paths(S.earns()));
 const csvLine = (it, more = '') => {
   const { v } = it,
     title = v.name || v.who || v.cat?.at(-1) || it.kind;
-  return h`<span class="mid"><span class="t wrap">${title}</span><span class="s wrap">${[md(v.date), it.kind, v.who !== title && v.who, ACCT[v.acct], v.cat?.join(' › '), it.info, v.memo].filter(Boolean).join('・')}</span>${more}${it.extra ? h`<span class="s wrap late">この区分で使わない列（${it.extra.join('、')}）は読みません</span>` : ''}</span><span class="amt num">${yen(v.amount)}</span>`;
+  return h`<span class="mid"><span class="t wrap">${title}</span><span class="s wrap">${[
+    md(v.date),
+    it.kind,
+    v.who !== title && v.who,
+    ACCT[v.acct],
+    v.cat?.join(' › ') ||
+      (v.leaf &&
+        ctx()
+          .catOf({ tags: S.pathOf(v.leaf) })
+          .join(' › ')),
+    it.info,
+    v.memo,
+  ]
+    .filter(Boolean)
+    .join(
+      '・',
+    )}</span>${more}${it.extra ? h`<span class="s wrap late">この区分で使わない列（${it.extra.join('、')}）は読みません</span>` : ''}</span><span class="amt num">${yen(v.amount)}</span>`;
 };
 const tick = (it, more) =>
   h`<label class="row"><input type="checkbox" data-i="csv-on" data-line="${it.line}" ${it.on && 'checked'}>${csvLine(it, more)}</label>`;
@@ -83,7 +114,7 @@ const part = (title, note, list, open = true) =>
     ? ''
     : h`<details class="bulk" ${open && 'open'}><summary>${title}（${list.length.toLocaleString()}件）</summary>${note && h`<p class="sub">${note}</p>`}<div class="rows">${list}</div></details>`;
 const file = (label, cls) =>
-  h`<label class="btn ${cls}">${label}<input type="file" accept=".csv,.txt,.tsv,text/csv" data-i="csv" hidden></label>`;
+  h`<label class="btn ${cls}">${label}<input type="file" accept=".csv,.txt,.tsv,text/csv" data-i="csv" multiple hidden></label>`;
 const use = (k, must) =>
   ['name', 'who', 'cat', 'acct', 'sold', 'held']
     .map((c) => [c, need(k, c)])
@@ -101,13 +132,36 @@ const guide = () =>
       b = use(k, false);
     return h`<div class="row"><span class="mid"><span class="t wrap">${k}</span><span class="s wrap cols">${a && h`<b>${a}</b>`}${b ? `${a ? '　' : ''}${b}` : ''}</span>${note ? h`<span class="s wrap">${note}</span>` : ''}</span></div>`;
   })}</div></section>`;
+// 報告書を読んだときだけ出す、ファイルの一覧、知らせること、銘柄の結び付け
+function reportCards(u, m, p) {
+  const files = [...u.reports]
+      .sort((x, y) => (x.base < y.base ? -1 : 1))
+      .map(
+        (r) =>
+          h`<div class="row"><span class="mid"><span class="t wrap">${md(r.base)}</span><span class="s wrap">${r.file}</span></span><span class="s num">銘柄 ${r.holdings.length}・取引 ${r.deals.length}</span></div>`,
+      ),
+    notes = [...m.notes, ...compareHeld(m, p.after)],
+    links = m.groups.filter((g) => !g.known && g.list.length),
+    others = [...new Set(u.reports.flatMap((r) => r.others))],
+    cash = u.reports.reduce((n, r) => n + r.skipped, 0);
+  return h`${notes.length ? h`<section class="card" role="alert"><h2>確かめてください</h2>${notes.map((t) => h`<p class="late" style="margin:6px 0 0;overflow-wrap:anywhere">${t}</p>`)}</section>` : ''}${
+    links.length
+      ? h`<section class="card"><h2>銘柄の結び付け</h2><p class="sub" style="margin:6px 0 12px">家計簿の銘柄と名前が違うものです。もう記録してある銘柄なら、選んでください。次からは覚えています。</p>${links.map(
+          (g) =>
+            h`<label class="field"><span>${g.name}（${ACCT[g.acct]}）</span><select data-i="csv-link" data-key="${g.key}">${option('', '新しい銘柄として入れる', g.fresh ? '' : g.asset)}${g.list.map((a) => option(a.id, a.name, g.fresh ? '' : g.asset))}</select></label>`,
+        )}</section>`
+      : ''
+  }<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${files.length <= 3 && 'open'}><summary>読んだファイル（${files.length}件）</summary><div class="rows">${files}</div></details>${cash ? h`<p class="sub" style="margin-top:8px">入金・出金・振替など、口座の残高だけが動く${cash.toLocaleString()}件は使いません。</p>` : ''}${others.length ? h`<p class="sub" style="margin-top:8px;overflow-wrap:anywhere">使わない表: ${others.join('、')}</p>` : ''}</section>`;
+}
 function start(u) {
   return h`${u.error ? h`<section class="card" role="alert"><h2>読み込めませんでした</h2><p class="late" style="margin:6px 0 0;overflow-wrap:anywhere">${u.error}</p></section>` : ''}<section class="card"><h2>1. ひな形を埋める</h2><p class="sub" style="margin:6px 0 12px">収入も支出も資産も、1件を1行に書きます。列はどの区分でも同じです。NumbersやExcelで埋めて、CSVで書き出します。説明と例の行は、残したままでも読み込みません。</p><div class="btns"><button class="btn pri" data-a="csv-template">ひな形を書き出す</button><button class="btn" data-a="csv-list">今ある資産・借金・未払いを書き出す</button></div></section>
+      <section class="card"><h2>楽天証券の取引残高報告書</h2><p class="sub" style="margin:6px 0 12px">CSVをそのまま読み込めます。何か月分でも、まとめて選べます。売買と配当・分配金、基準日の時価が入ります。もう記録があるものは、選ぶまで入りません。ファイル名の日付を基準日にするので、名前は変えないでください。</p>${file('報告書を選ぶ', 'pri')}</section>
       <section class="card"><h2>Claudeに書類から作ってもらう</h2><p class="sub" style="margin:6px 0 12px">給与明細や、証券会社・年金などの書類と、この説明をClaudeに渡すと、同じ形のCSVにしてもらえます。説明には、カテゴリの名前が入ります。記録や金額は入りません。</p><div class="btns"><button class="btn pri" data-a="csv-memo-copy">説明をコピー</button><button class="btn" data-a="csv-memo">説明を書き出す</button></div>${u.memo ? h`<textarea class="td-in" rows="8" readonly aria-label="Claudeに渡す説明" style="margin-top:12px">${memo()}</textarea>` : ''}</section>
       <section class="card"><h2>2. CSVを読み込む</h2><p class="sub" style="margin:6px 0 12px">読み込んだ内容を確かめてから保存します。同じCSVを読み直しても、二重にはなりません。読み込んだCSVは、どこにも送りません。</p>${file('ファイルを選ぶ', 'pri')}<details class="bulk" ${u.paste && 'open'}><summary>文字を貼り付けて読み込む</summary><textarea class="td-in" data-i="csv-paste" rows="6" placeholder="${COLS.join(',')}" aria-label="CSVの文字" style="margin-top:10px">${u.paste}</textarea><button class="btn" data-a="csv-read" style="margin-top:10px">内容を確かめる</button></details></section>${guide()}`;
 }
 function check(u) {
-  const p = plan(u.rows, ctx(), u.picks),
+  const m = made(u),
+    p = plan(m.rows, ctx(), u.picks),
     of = (s) => p.items.filter((it) => it.st === s),
     news = of('new'),
     edits = of('change'),
@@ -115,7 +169,7 @@ function check(u) {
     sames = of('same'),
     bads = of('bad'),
     n = p.items.filter((it) => it.on).length;
-  return h`<section class="card"><h2>${u.name}</h2><div class="rows">${[
+  return h`${u.reports ? reportCards(u, m, p) : ''}<section class="card"><h2>${u.name}</h2><div class="rows">${[
     ['新しく入る', news],
     ['内容を変える', edits],
     ['確かめてほしい', asks],
@@ -129,10 +183,10 @@ function check(u) {
     )}</div>${!p.items.length ? h`<p class="sub" style="margin-top:8px">${u.skipped ? '説明と例の行しかありません。その下に、記録を書いてください。' : '記録の行がありません。'}</p>` : ''}${u.unknown.length ? h`<p class="sub late" style="margin-top:8px">知らない列（${u.unknown.join('、')}）は読みません。</p>` : ''}${p.cats.length ? h`<p class="sub" style="margin-top:8px">家計簿にない収入のカテゴリ（${p.cats.join('、')}）を足します。</p>` : ''}
       ${part(
         '入れられない',
-        'ほかの行は取り込めます。直したCSVを読み直せば、残りだけが入ります。',
+        u.reports ? 'ほかの行は取り込めます。' : 'ほかの行は取り込めます。直したCSVを読み直せば、残りだけが入ります。',
         bads.map(
           (it) =>
-            h`<div class="row"><span class="mid"><span class="t wrap">${it.line}行目${it.raw.name || it.raw.who ? `　${it.raw.name || it.raw.who}` : ''}</span><span class="s wrap">${[it.raw.date, it.raw.kind].filter(Boolean).join('・')}</span>${it.why.map((w) => h`<span class="s wrap late">${w}</span>`)}</span><span class="amt num">${it.raw.amount}</span></div>`,
+            h`<div class="row"><span class="mid"><span class="t wrap">${it.at || `${it.line}行目`}${it.raw.name || it.raw.who ? `　${it.raw.name || it.raw.who}` : ''}</span><span class="s wrap">${[it.raw.date, it.raw.kind].filter(Boolean).join('・')}</span>${it.why.map((w) => h`<span class="s wrap late">${w}</span>`)}</span><span class="amt num">${it.raw.amount}</span></div>`,
         ),
       )}
       ${part(
@@ -157,17 +211,31 @@ function check(u) {
         sames.map((it) => h`<div class="row">${csvLine(it)}</div>`),
         false,
       )}
-      <div class="btns" style="margin-top:14px"><button class="btn" data-a="csv-clear">やめる</button>${file('別のファイルを選ぶ', '')}<button class="btn pri" data-a="csv-go" ${!n && raw('disabled')}>${n.toLocaleString()}件を取り込む</button></div></section>${bads.length ? guide() : ''}`;
+      <div class="btns" style="margin-top:14px"><button class="btn" data-a="csv-clear">やめる</button>${file('別のファイルを選ぶ', '')}<button class="btn pri" data-a="csv-go" ${!n && raw('disabled')}>${n.toLocaleString()}件を取り込む</button></div></section>${bads.length && !u.reports ? guide() : ''}`;
 }
 const done = (u) =>
   h`<section class="card"><h2>${[u.undo.fresh && `${u.undo.fresh.toLocaleString()}件を取り込みました`, u.undo.edits && `${u.undo.edits.toLocaleString()}件の内容を変えました`].filter(Boolean).join('。')}</h2><p class="sub" style="margin:6px 0 12px">「履歴」や「資産」で確かめられます。「元に戻す」は、家計簿を閉じるまで使えます。</p><div class="btns"><button class="btn" data-a="csv-undo">元に戻す</button><button class="btn pri" data-a="csv-clear">閉じる</button></div></section>`;
 const give = (text, name) => giveFile(new File([text], name, { type: 'text/csv' }));
 let busy = false;
-function read(text, name) {
+// files: [{ name, text }]。楽天証券の報告書は何枚でも、ひな形のCSVは1つずつ読む
+function read(files) {
   const { paste } = st();
   ui.csv = null;
   try {
-    Object.assign(st(), parse(text), { name, paste });
+    const mine = files.filter((f) => isRakuten(f.text)),
+      [one] = files;
+    if (mine.length === files.length)
+      Object.assign(st(), { reports: files.map((f) => readReport(f.text, f.name)), rows: [], name: '楽天証券の取引残高報告書', paste });
+    else if (files.length === 1) Object.assign(st(), parse(one.text), { name: one.name, paste });
+    else
+      throw new Error(
+        mine.length
+          ? `楽天証券の取引残高報告書ではないファイルが混ざっています（${files
+              .filter((f) => !mine.includes(f))
+              .map((f) => f.name)
+              .join('、')}）。分けて読み込んでください`
+          : 'まとめて読み込めるのは、楽天証券の取引残高報告書だけです。ひな形のCSVは、1つずつ選んでください',
+      );
   } catch (e) {
     Object.assign(st(), { error: e.message, paste });
   }
@@ -199,7 +267,7 @@ Object.assign(actions, {
   'csv-read': () => {
     const { paste } = st();
     if (!paste.trim()) return toast('CSVの文字を貼り付けてください');
-    read(paste.replace(/^\s*```.*$/gm, ''), '貼り付けたCSV');
+    read([{ name: '貼り付けたCSV', text: paste.replace(/^\s*```.*$/gm, '') }]);
   },
   'csv-clear': () => {
     ui.csv = null;
@@ -210,7 +278,7 @@ Object.assign(actions, {
     if (busy || !u.rows) return;
     busy = true;
     try {
-      const p = plan(u.rows, ctx(), u.picks),
+      const p = plan(made(u).rows, ctx(), u.picks),
         going = p.items.filter((it) => it.on);
       if (!going.length) return;
       // 取り消せるように、変える前の内容を控える
@@ -250,5 +318,9 @@ Object.assign(changed, {
     st().picks.set(Number(el.dataset.line), el.checked);
     render(true);
   },
-  csv: onFile(async (f) => read(decode(await f.arrayBuffer()), f.name)),
+  'csv-link': (el) => {
+    st().links.set(el.dataset.key, el.value);
+    render(true);
+  },
+  csv: onFiles(async (fs) => read(await Promise.all(fs.map(async (f) => ({ name: f.name, text: decode(await f.arrayBuffer()) }))))),
 });

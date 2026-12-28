@@ -141,7 +141,7 @@ function histBody() {
       if (!t.excluded && !isReal(t) && !unseen(t)) add('実支出に入れない記録', -t.amount);
     } else if (t.entry === 'income') {
       if (t.flow && !unseen(t)) add('実収入に入れない記録', t.amount);
-    } else if (entrySide(t)) add(t.sumName || splitName(t.split), entrySide(t) === 'tx' ? -t.amount : (t.moved ?? t.amount));
+    } else if (entrySide(t) && !unseen(t)) add(t.sumName || splitName(t.split), entrySide(t) === 'tx' ? -t.amount : (t.moved ?? t.amount));
   }
   const due = tx.reduce((n, t) => (isReal(t) && t.due ? n + t.amount : n), 0),
     rin = realIn(tx),

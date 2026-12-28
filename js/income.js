@@ -3,7 +3,7 @@ import * as L from './lib.js';
 import * as S from './store.js';
 import { openItems, putAll } from './assets.js';
 import { touch } from './dom.js';
-import { amountBox, catPicker, entered, inputDate, memoInput, padKeys } from './fields.js';
+import { amountBox, brokerOf, brokerPick, catPicker, entered, inputDate, memoInput, padKeys } from './fields.js';
 import { h } from './html.js';
 import { kindSeg, splitPick } from './kinds.js';
 import { sum, yen } from './lib.js';
@@ -81,7 +81,7 @@ Object.assign(sheets, {
   income(f) {
     return shell(
       f.id ? '収入を編集' : '入力',
-      h`${f.id ? '' : kindSeg('income')}${amountBox(f)}${dateField(f)}${splitPick(f)}${catPicker(f)}
+      h`${f.id ? '' : kindSeg('income')}${amountBox(f)}${dateField(f)}${splitPick(f)}${catPicker(f)}${brokerPick(f)}
         ${field('支払元', h`<input data-f="payer" value="${f.payer || ''}" list="payers" placeholder="任意。例: 勤務先の名前" autocomplete="off"><datalist id="payers">${recent('payer', 30).map((v) => h`<option value="${v}">`)}</datalist>`)}
         ${field('名目', h`<input data-f="about" value="${f.about || ''}" list="abouts" placeholder="任意。例: 出張手当" autocomplete="off"><datalist id="abouts">${recent('about', 50).map((v) => h`<option value="${v}">`)}</datalist>`)}
         ${field('メモ', memoInput(f.memo || ''))}${INC_NOTE[kindOf(f)] ? note(INC_NOTE[kindOf(f)]) : ''}${f.est ? note(`この金額は、通帳の手取り ${yen(f.net)}から逆算したものです。給与明細で総支給額が分かったら、金額と、同じ日の所得税の支出を直してください。`) : f.given ? note(`通帳の手取り ${yen(f.net)}に対して、総額を入力したものです。所得税や年末調整の還付は、同じ日の支出にあります。`) : ''}`,
@@ -115,6 +115,7 @@ Object.assign(submits, {
             date: f.date,
             memo: (f.memo || '').trim(),
             createdAt: was?.createdAt || Date.now(),
+            ...brokerOf(f),
             ...(payer && { payer }),
             ...(about && { about }),
             ...(est && was.amount === amount && { est }),
@@ -142,8 +143,8 @@ Object.assign(actions, {
   'income-edit': (d) => {
     const t = S.incomes().find((i) => i.id === d.id);
     if (!t) return;
-    const { gift, ...o } = t;
-    if (gift) delete o.flow;
+    const { hide, flow, ...o } = t;
+    if (S.record(t.id).data.flow) o.flow = true;
     openSheet({ kind: 'income', ...o, expr: String(t.amount) });
   },
   'inc-del': () => {

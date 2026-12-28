@@ -4,7 +4,7 @@ import * as M from './money.js';
 import * as S from './store.js';
 import { catBar } from './analysis.js';
 import { asset, assetName, dueOf, itemOf } from './assets.js';
-import { BASIS, viewSeg } from './basis.js';
+import { basisNote, seenAssets, viewSeg } from './basis.js';
 import { doneRow, folded } from './details.js';
 import { h } from './html.js';
 import { FAR, signed, sum, today, yen } from './lib.js';
@@ -81,7 +81,7 @@ const bars = (p) => {
 };
 // 合計の内訳。純資産のほうは、資産の画面の「理由」にも使う
 const netRows = (p) =>
-  h`${textLine('実収入 − 実支出', signed(p.real))}${p.gain ? textLine('値動きなど', signed(p.gain), '株式の値動きや、払わないことにした分など') : ''}${p.marked ? textLine('実収支に入れない記録', signed(p.marked), '相手の資産や借金を登録していないので、純資産も増減します') : ''}${p.adj ? textLine('実際の額に合わせた分', signed(p.adj), '記録し忘れなど') : ''}${p.open ? textLine('前からある資産と借金の登録', signed(p.open)) : ''}`;
+  h`${textLine('実収入 − 実支出', signed(p.real))}${p.gain ? textLine('値動きなど', signed(p.gain), S.brokerOut() ? '払わないことにした分など' : '株式の値動きや、払わないことにした分など') : ''}${p.marked ? textLine('実収支に入れない記録', signed(p.marked), '相手の資産や借金を登録していないので、純資産も増減します') : ''}${p.adj ? textLine('実際の額に合わせた分', signed(p.adj), '記録し忘れなど') : ''}${p.open ? textLine('前からある資産と借金の登録', signed(p.open)) : ''}`;
 const cashRows = (p) =>
   h`${textLine('実収入 − 実支出', signed(p.real))}${p.ins.map((e) => textLine(e.name, signed(e.v)))}${p.outs.map((e) => textLine(e.name, signed(-e.v)))}${p.rest.map((e) => textLine(e.name, signed(e.v)))}`;
 const unpaidNote = (p) =>
@@ -133,7 +133,7 @@ const doneDues = (end) =>
 // 預けた・貸したお金は、種類ごとに分けて見せる。ないものは出さない
 export const byForm = (s, f) =>
   sum([...s.items.values()].filter((i) => i.type === 'deposit' && formOf(asset(i.id)?.form) === f).map((i) => i.left));
-const hasForm = (f) => S.assets().some((a) => a.type === 'deposit' && formOf(a.form) === f);
+const hasForm = (f) => seenAssets().some((a) => a.type === 'deposit' && formOf(a.form) === f);
 export const formRows = () => ALL_FORMS.filter(hasForm);
 export const dayName = (d) => (Number(d) === 31 ? '末日' : `${d}日`);
 // 左に資産、右に負債と純資産を、金額に合わせた高さで並べる
@@ -174,7 +174,7 @@ Object.assign(views, {
       list.length
         ? h`${textLine(name, yen(v), '', 'tot')}${list.map((e) => row(e.ic, e.name, yen(e.v), e.sub ? h`<span class="s wrap">${e.sub}</span>` : ''))}`
         : '';
-    return h`${head('収支')}${viewSeg()}${spanNav()}${hero(name, p, r)}<p class="sub" style="margin:-4px 4px 14px">${BASIS[basis]}</p>
+    return h`${head('収支')}${viewSeg()}${spanNav()}${hero(name, p, r)}<p class="sub" style="margin:-4px 4px 14px">${basisNote(basis)}</p>
         <div class="grid2"><div><section class="card"><header><h2 class="in"><span class="k">${basis === 'cash' ? '収入' : '実収入'}</span></h2><b class="num">${yen(p.income)}</b></header>${by.length || p.ins.length ? h`<div class="rows">${by.map((g) => catBar(g, posIn, 'pl-in'))}${extra('実収入', p.got, p.ins)}</div>` : h`<p class="sub">この期間の収入の記録はありません。</p>`}</section>
         ${p.rest.length ? h`<section class="card"><header><h2>${p.rest.some((e) => e.ic === '📈') ? '株式' : '預金・現金の調整'}</h2><b class="num">${signed(sum(p.rest.map((e) => e.v)))}</b></header><div class="rows">${p.rest.map((e) => row(e.ic, e.name, signed(e.v)))}</div><p class="sub" style="margin-top:10px">収入にも支出にも入れず、預金・現金の増減として数えます。</p></section>` : ''}
         ${basis === 'cash' || !p.gains.length ? '' : h`<section class="card"><header><h2>値動きなど</h2><b class="num">${signed(p.gain)}</b></header><div class="rows">${p.gains.map((e) => textLine(gainName(e), signed(e.gain), gainWhy(e)))}</div>${p.gains.some((e) => e.kind === 'value' && asset(e.r.assetId)?.type === 'stock') ? h`<p class="sub" style="margin-top:10px">時価は、見込みの税金を引いた額で計算しています。</p>` : ''}</section>`}</div>
@@ -211,9 +211,9 @@ Object.assign(views, {
       dues = n('due').filter((i) => asset(i.id));
     // 現金収支では預金・現金、実収支では純資産を主にして、増減の理由も、それぞれの収支の内訳で出す
     const top = h`<section class="card hero"><p class="sub">${at}の${isCash ? '預金・現金' : '純資産（資産から負債を引いた、自分の分）'}</p><p class="big num">${yen(s[key])}</p><p class="sub">${first ? `${ymd(st.date)}の0円から計算しています` : `${last}より ${signed(s[key] - prev[key])}`}</p>${isCash ? h`<button class="link" style="margin-top:8px" data-a="cash">今月の動きと計算のしかた</button>` : boxes(s)}</section>
-        <section class="card"><header><h2>${name}に${what}が${s[key] === was ? '変わらなかった' : s[key] > was ? '増えた' : '減った'}理由</h2></header><div class="rows">${textLine(first ? `${ymd(st.date)}の始まり` : `${before}の${what}`, yen(was))}${isCash ? cashRows(t) : netRows(t)}${textLine(cur ? `今の${what}` : `${name}末の${what}`, yen(s[key]), '', 'tot')}</div><p class="sub" style="margin-top:12px">${isCash ? '借入、返済、定期預金の出し入れ、株式の売買も、預金・現金の増減として数えます。' : '借入、返済、定期預金の出し入れ、株式の購入は、お金の置き場所が変わるだけなので、純資産は増減しません。'}</p></section>`;
+        <section class="card"><header><h2>${name}に${what}が${s[key] === was ? '変わらなかった' : s[key] > was ? '増えた' : '減った'}理由</h2></header><div class="rows">${textLine(first ? `${ymd(st.date)}の始まり` : `${before}の${what}`, yen(was))}${isCash ? cashRows(t) : netRows(t)}${textLine(cur ? `今の${what}` : `${name}末の${what}`, yen(s[key]), '', 'tot')}</div><p class="sub" style="margin-top:12px">${isCash ? `借入、返済、定期預金の出し入れ${S.brokerOut() ? '' : '、株式の売買'}も、預金・現金の増減として数えます。` : `借入、返済、定期預金の出し入れ${S.brokerOut() ? '' : '、株式の購入'}は、お金の置き場所が変わるだけなので、純資産は増減しません。`}</p></section>`;
     const cashRow = row('cash', '預金・現金', s.cash, '自動で計算', diff(s.cash, prev.cash));
-    return h`${head('資産')}${viewSeg()}${spanNav()}${S.assets().length ? '' : h`<p class="note">借金や定期預金、株式は、「入力」の「区分」から記録すると、ここに出ます。</p>`}
+    return h`${head('資産')}${viewSeg()}${spanNav()}${seenAssets().length ? '' : h`<p class="note">借金や定期預金${S.brokerOut() ? '' : '、株式'}は、「入力」の「区分」から記録すると、ここに出ます。</p>`}
         <div class="grid2"><div>${top}</div>
         <div>${isCash ? h`<p class="sub" style="margin:4px 4px 10px">次は、預金・現金には入らないものです。合わせた額は「実収支」で見られます。</p>` : ''}<section class="card"><header><h2 class="asset"><span class="k">${isCash ? '預金・現金のほかの資産' : '資産（持っているもの）'}</span></h2><b class="num">${yen(s.assets - (isCash ? s.cash : 0))}</b></header><div class="rows">${isCash ? '' : cashRow}${ALL_FORMS.filter(
           (f) => f === FORMS[0] || hasForm(f),
@@ -226,7 +226,7 @@ Object.assign(views, {
             l.length ? `${l.length}件` : 'なし',
             diff(byForm(s, f), byForm(prev, f)),
           );
-        })}${row('stocks', '株式・投資信託', s.stock, !stocks.length ? 'NISAと特定口座' : priced && sum(stocks.map((i) => i.tax)) ? `時価 ${yen(sum(stocks.map((i) => i.price)))} − 見込みの税金 ${yen(sum(stocks.map((i) => i.tax)))}` : `${stocks.length}件。時価か、買った額`, diff(s.stock, prev.stock))}</div></section>
+        })}${S.brokerOut() ? '' : row('stocks', '株式・投資信託', s.stock, !stocks.length ? 'NISAと特定口座' : priced && sum(stocks.map((i) => i.tax)) ? `時価 ${yen(sum(stocks.map((i) => i.price)))} − 見込みの税金 ${yen(sum(stocks.map((i) => i.tax)))}` : `${stocks.length}件。時価か、買った額`, diff(s.stock, prev.stock))}</div></section>
         <section class="card"><header><h2 class="debt"><span class="k">負債（これから払うもの）</span></h2><b class="num">${yen(s.debt)}</b></header>${
           debts.length
             ? h`<div class="rows">${debts.map((i) => {

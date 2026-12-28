@@ -5,7 +5,7 @@ import * as S from './store.js';
 import { catDonut, legendRows } from './analysis.js';
 import { balances, itemOf, openItems } from './assets.js';
 import { hero, result } from './balance.js';
-import { flows, groupSum, outName, spent, unseen, viewSeg } from './basis.js';
+import { flows, groupSum, outName, seenAssets, seenIncomes, spent, unseen, viewSeg } from './basis.js';
 import { h } from './html.js';
 import { signed, sum, today, yen } from './lib.js';
 import { fuelNotice, isOldSet, loanNotices, slipPays, tripNotice } from './once.js';
@@ -71,7 +71,7 @@ export function notices() {
   return h`<section id="notices" class="card ${list.length ? 'due' : 'calm'}"><header><h2>お知らせ${list.length ? h`<b class="count num">${list.length}</b>` : ''}</h2>${monthly.length ? h`<a href="#/recurring">毎月の項目を編集</a>` : ''}</header>${list.length ? h`<div class="rows">${list}</div>` : h`<p class="sub">今はありません。</p>`}</section>`;
 }
 // ホームの「お知らせ」に出すもの。時価の入力と、戻る予定の日が来た預け先
-const arrived = () => openItems('deposit').filter((a) => a.due && a.due <= today());
+const arrived = () => openItems('deposit').filter((a) => !a.hide && a.due && a.due <= today());
 export const waiting = () => !!(S.valuesDue() || arrived().length);
 function assetNotices(notice, btn) {
   const d = S.valuesDue(),
@@ -113,7 +113,7 @@ function assetNotices(notice, btn) {
   ].filter(Boolean);
 }
 function worthCard() {
-  if (!S.incomes().length && !S.assets().length && !S.moves().length) return ''; // 支出しかないうちは、大きなマイナスになるだけなので出さない
+  if (!seenIncomes().length && !seenAssets().length && S.moves().every((m) => m.hide)) return ''; // 支出しかないうちは、大きなマイナスになるだけなので出さない
   const s = balances(),
     prev = S.money(L.addDays(`${today().slice(0, 7)}-01`, -1));
   if ((ui.basis || 'cash') === 'cash')
@@ -133,7 +133,7 @@ function planCard() {
       );
     }),
     ...openItems('deposit')
-      .filter((a) => a.due > today())
+      .filter((a) => !a.hide && a.due > today())
       .map((a) => ({
         date: a.due,
         h: h`<button class="row" data-a="asset-edit" data-id="${a.id}"><span class="mid"><span class="t">${a.name}</span><span class="s">${fulldate(a.due)}に戻る予定</span></span><span class="amt num">${yen(itemOf(a.id).left)}</span></button>`,

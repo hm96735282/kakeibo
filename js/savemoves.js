@@ -4,6 +4,7 @@ import * as M from './money.js';
 import * as S from './store.js';
 import { asset, assetName, dropped, feeOf, isOut, originOf, payKey, payNames, paysOf, rate, swapPut, tagsOf } from './assets.js';
 import { dueBase, payError, payPlan } from './dues.js';
+import { brokerOf } from './fields.js';
 import { today } from './lib.js';
 import { before, interestTags, monthly, n0, num, repayFee } from './moves.js';
 import { mlabel, toast, ymd } from './ui.js';
@@ -146,6 +147,7 @@ const SAVES = {
           ...(f.opening && { opening: true }),
           ...keepOld(old),
           form: f.form,
+          ...brokerOf(f),
           due: f.due || null,
         },
       },

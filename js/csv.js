@@ -159,7 +159,7 @@ export function readDate(text) {
   const d = m && `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
   return d && isDate(d) ? d : null;
 }
-const readNum = (text) => {
+export const readNum = (text) => {
   const t = flat(text)
     .replace(/[,¥\\円\s]/g, '')
     .replace(/^[−▲△]/, '-');
@@ -180,7 +180,7 @@ export function decode(buf) {
     return new TextDecoder('shift_jis').decode(b);
   }
 }
-function cells(text, sep) {
+export function cells(text, sep) {
   const rows = [];
   let row = [],
     cell = '',
@@ -318,7 +318,7 @@ function readRow(raw) {
 
 // ---------- 今ある記録との照らし合わせ ----------
 // CSVから入れたあと、家計簿で直したかを見分ける印
-const PLAIN = ({ id, csv, createdAt, updatedAt, ...d }) =>
+const PLAIN = ({ id, csv, aka, createdAt, updatedAt, ...d }) =>
   JSON.stringify(
     Object.entries(d)
       .filter(([, x]) => x !== undefined && x !== null && x !== '' && x !== false)
@@ -369,6 +369,7 @@ function known(ctx) {
         m,
         {
           amount: m.amount + (m.type === 'repay' ? fee(m.id) : 0),
+          asset: a.id,
           name: a.name,
           who: m.type === 'more' ? a.lender : m.place,
           acct: ACCT[a.acct],
@@ -401,8 +402,16 @@ export const listText = (ctx) =>
   ]);
 
 const ORDER = { debt: 0, lend: 0, buy: 0, tx: 1, income: 1, pay: 2, repay: 2, back: 2, sell: 2, value: 3 };
+// 取引と、手で入れた記録の日付のずれ。約定日と受渡日のどちらで入れていても見つかるように、近いほうで数える
+export const gapDays = (date, v) =>
+  Math.min(...[v.date, v.trade].filter(Boolean).map((d) => Math.abs(Date.parse(d) - Date.parse(date)) / 864e5));
+export const near = {
+  days: 7,
+  add: (map, key, x) => (map.has(key) ? map.get(key).push(x) : map.set(key, [x])),
+};
 // 行ごとの扱いを決める。st: new 新しく入る / change 変える / same 取り込み済み / check 本人が選ぶまで入れない / bad 入れられない
 // ctx: { start, today, now, rate, txs, incomes, assets, moves, record(id), cats, earns, loan（貸与型のカテゴリのID）, pathOf, catOf, earnMaker }
+// 楽天証券の報告書から作った行（rakuten.js）には、deal: true と、結び付ける資産のID（asset）、報告書での銘柄の名前（aka）が付く
 // picks: 行番号 → 入れるかどうか（本人が選んだもの）。banned: 行番号 → 入れると、ほかの記録と合わなくなる理由
 export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
   const items = rows.map((r) => ({ ...r, st: r.why ? 'bad' : '' })),
@@ -418,7 +427,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     else if (banned.has(it.line)) fail(it, banned.get(it.line));
     else if (KINDS[it.kind].type === 'value' && it.v.date > ctx.today) fail(it, '今日より後の時価は入れられません');
   // 収入の、家計簿にないカテゴリは、取り込むときに足す
-  const incomes = ok.filter((it) => !it.st && it.kind === '実収入'),
+  const incomes = ok.filter((it) => !it.st && it.kind === '実収入' && !it.v.leaf),
     paths = [...new Map(incomes.map((it) => [nameKey(it.v.cat.join('>')), it.v.cat])).entries()],
     earn = ctx.earnMaker(paths.map(([, p]) => p)),
     tagsFor = new Map(paths.map(([k], i) => [k, earn.ids[i]]));
@@ -439,6 +448,34 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     if (k) used.add(k.id);
     return k;
   };
+  // 楽天証券の取引は、日付が数日ずれていても、名前が違っていても、同じ取引なら見つける。同じ日 → 7日以内 → 金額が少し違うもの、の順
+  const deals = ok.filter((it) => !it.st && it.v.deal && it.kind !== '時価'),
+    pairs = new Map();
+  if (deals.length) {
+    const by = new Map();
+    for (const k of olds) if (!k.id.startsWith('rk-')) near.add(by, k.kind, k);
+    const amounts = (it) => [it.v.amount, it.v.net].filter((n) => n !== undefined);
+    for (const [days, off] of [
+      [0, 0],
+      [near.days, 0],
+      [3, 0.03],
+    ])
+      for (const it of deals) {
+        if (pairs.has(it.id) || ctx.record(it.id) || (off && !it.v.asset)) continue;
+        const k = (by.get(it.kind) || [])
+          .filter(
+            (o) =>
+              !used.has(o.id) &&
+              (!it.v.asset || o.asset === it.v.asset) &&
+              gapDays(o.date, it.v) <= days &&
+              amounts(it).some((n) => (off ? Math.abs(o.amount - n) <= n * off : o.amount === n || o.net === n)),
+          )
+          .sort((a, b) => gapDays(a.date, it.v) - gapDays(b.date, it.v))[0];
+        if (!k) continue;
+        used.add(k.id);
+        pairs.set(it.id, k);
+      }
+  }
   const about = (k) => [k.kind, k.name, k.who, k.cat].filter(Boolean).join('・');
   for (const it of ok) {
     if (it.st) continue;
@@ -450,6 +487,11 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
       continue;
     }
     if (it.kind === '時価') continue;
+    if (it.v.deal) {
+      const k = pairs.get(it.id);
+      if (k) it.ask = `もう記録があります（${[slash(k.date), nice(k.amount), k.name, k.who].filter(Boolean).join('・')}）`;
+      continue;
+    }
     const k = twin(it.kind, it) || (['未払い', '未払い精算', '借金返済'].includes(it.kind) && twin('実支出', it));
     if (k) {
       it.ask = `同じ日・同じ金額の記録がもうあります（${about(k)}）`;
@@ -474,11 +516,12 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     moves = new Map(ctx.moves.filter((m) => !mineAll(m.id)).map((m) => [m.id, m])),
     dues = new Map(ctx.txs.filter((t) => t.due && !mineAll(t.id)).map((t) => [t.id, t])),
     out = new Map();
-  const ledger = (skip) => ({
+  // ids を渡すと、その資産・借金・未払いの動きだけにする
+  const ledger = (skip, ids) => ({
       start: ctx.start,
-      assets: [...assets.values()],
-      moves: [...moves.values()].filter((m) => m.id !== skip),
-      txs: [...dues.values()],
+      assets: [...assets.values()].filter((a) => !ids || ids.has(a.id)),
+      moves: [...moves.values()].filter((m) => m.id !== skip && (!ids || ids.has(m.assetId))),
+      txs: [...dues.values()].filter((t) => !ids || ids.has(t.id)),
       incomes: [],
     }),
     full = { start: ctx.start, assets: ctx.assets, moves: ctx.moves, txs: ctx.txs.filter((t) => t.due), incomes: [] },
@@ -497,7 +540,12 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
   const make = (it, id, kind, data) => {
     const r = ctx.record(id),
       was = r && !r.deleted ? r : null,
-      d = { ...data, createdAt: data.createdAt || was?.data.createdAt || ++tick };
+      // 家計簿で付けた「証券会社との取引」の印は、読み直しても残す
+      d = {
+        ...(was?.data.broker !== undefined && { broker: was.data.broker }),
+        ...data,
+        createdAt: data.createdAt || was?.data.createdAt || ++tick,
+      };
     d.csv = mark(d);
     hold(id, kind, d);
     if (was && was.kind === kind && PLAIN(was.data) === PLAIN(d)) return;
@@ -508,19 +556,27 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
   // 名前から、結び付ける相手を探す。同じ名前がいくつもあるときは「国民年金（2024年5月）」のように書いて区別する
   const target = (it, list, word) => {
     const n = it.v.name,
-      by = list.filter(
+      by = (it.v.asset ? list.filter((a) => a.id === it.v.asset) : list).filter(
         (a) =>
           a.date <= it.v.date &&
-          (same(a.name, n) ||
+          (it.v.asset === a.id ||
+            same(a.name, n) ||
             same(`${a.name}（${month(a.date)}）`, n) ||
             same(`${a.name}（${slash(a.date)}）`, n) ||
             (a.type === 'debt' && same(a.lender || '', n))),
       );
+    if (it.v.deal && !by.length) {
+      fail(
+        it,
+        'この銘柄を買った記録がありません。買った月の報告書も一緒に選ぶか、「入力」の「株式購入」で記録してから、読み込んでください',
+      );
+      return null;
+    }
     if (!by.length) {
       fail(it, `${slash(it.v.date)}までに、「${n}」の${word}がありません。名前が同じか確かめてください`);
       return null;
     }
-    const now = M.run(ledger(it.id), it.v.date).items,
+    const now = M.run(ledger(it.id, new Set(by.map((a) => a.id))), it.v.date).items,
       left = by.filter((a) => {
         const x = now.get(a.id);
         return x && (a.type === 'stock' ? x.cost > 0 || x.book > 0 : x.left > 0);
@@ -548,7 +604,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
       memo = v.memo || '',
       extra = { ...(v.who && { place: v.who }), ...(memo && { memo }) };
     if (K.type === 'tx') {
-      const { ids, missing } = findPath(ctx.cats, v.cat);
+      const { ids, missing } = v.leaf ? { ids: [v.leaf], missing: [] } : findPath(ctx.cats, v.cat);
       if (missing.length) {
         fail(it, `カテゴリ「${v.cat.join(' > ')}」が家計簿にありません`);
         continue;
@@ -563,14 +619,35 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
         excluded: false,
         ...(K.due && { due: true }),
         ...(K.refund && { refund: 'wait' }),
+        ...(v.broker && { broker: true }),
       });
     } else if (K.type === 'income') {
-      const tags = tagsFor.get(nameKey(v.cat.join('>')));
+      const tags = v.leaf ? ctx.pathOf(v.leaf) : tagsFor.get(nameKey(v.cat.join('>')));
       if (tags.includes(ctx.loan)) {
         fail(it, '貸与型の奨学金は、区分を「借入」にしてください');
         continue;
       }
-      make(it, id, 'income', { ...base, tags, memo, ...(v.who && { payer: v.who }), ...(v.name && { about: v.name }) });
+      make(it, id, 'income', {
+        ...base,
+        tags,
+        memo,
+        ...(v.who && { payer: v.who }),
+        ...(v.name && { about: v.name }),
+        ...(v.broker && { broker: true }),
+      });
+      // 配当から引かれた税金は、別の支出にする
+      for (const t of v.taxes || [])
+        make(it, `${t.id === 'k16-1-1' ? 'tax' : 'city'}-${id}`, 'tx', {
+          type: 'payment',
+          tags: ctx.pathOf(t.id),
+          amount: t.amount,
+          date: v.date,
+          place: v.who,
+          item: t.name,
+          memo: v.name,
+          excluded: false,
+          broker: true,
+        });
       it.news = earn.made.filter((m) => tags.includes(m.id));
     } else if (K.type === 'debt') {
       const loan = !!v.cat && same(v.cat.join('>'), '奨学金>貸与型'),
@@ -625,13 +702,15 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
       });
       it.to = id;
     } else if (K.type === 'buy') {
-      let a = [...assets.values()].find((s) => s.type === 'stock' && s.acct === v.acct && same(s.name, v.name));
+      let a = v.asset
+        ? assets.get(v.asset)
+        : [...assets.values()].find((s) => s.type === 'stock' && s.acct === v.acct && same(s.name, v.name));
       if (!a) {
-        a = { id: `csv-stock-${v.acct}-${nameKey(v.name)}` };
+        a = { id: v.asset || `csv-stock-${v.acct}-${nameKey(v.name)}` };
         make(it, a.id, 'asset', { type: 'stock', name: v.name, acct: v.acct, date: v.date });
-        it.info = '新しい銘柄';
+        it.info = [it.info, '新しい銘柄'].filter(Boolean).join('・');
       }
-      make(it, id, 'move', { type: 'buy', assetId: a.id, ...base, ...extra });
+      make(it, id, 'move', { type: 'buy', assetId: a.id, ...base, ...(v.qty && { qty: v.qty }), ...extra });
       it.to = a.id;
     } else {
       const list =
@@ -697,16 +776,19 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
         const q = v.held ? v.sold / v.held : 1,
           tax = M.taxOn(a.acct, v.amount - x.cost * q, ctx.rate),
           old = ctx.record(id),
-          keep = old && !old.deleted && old.data.tax !== undefined ? old.data.tax : tax;
+          keep = v.tax ?? (old && !old.deleted && old.data.tax !== undefined ? old.data.tax : tax);
         make(it, id, 'move', {
           type: 'sell',
           assetId: a.id,
           ...base,
           tax: keep,
           ...(v.held && { held: v.held, sold: v.sold }),
+          ...(v.qty && { qty: v.qty }),
           ...(memo && { memo }),
         });
-        it.info = keep ? `税金 ${nice(keep)}` : '';
+        it.info = [it.info, keep && `税金 ${nice(keep)}${v.deal && v.tax === undefined ? '（税率から計算）' : ''}`]
+          .filter(Boolean)
+          .join('・');
       } else if (K.type === 'back') {
         const part = K.form !== '債券' && v.amount < x.left;
         make(it, id, 'move', { type: 'back', assetId: a.id, ...base, ...(part && { part: true }), ...(memo && { memo }) });
@@ -791,7 +873,20 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
   // 新しいカテゴリの親も一緒に足す
   for (const m of [...earn.made].reverse()) if ([...news.values()].some((n) => n.data.parent === m.id)) news.set(m.id, m);
   for (const r of list) out.set(r.id, { id: r.id, kind: r.kind, data: r.data, ...(r.deleted && { deleted: true }) });
-  return { items, list: [...earn.made.filter((m) => news.has(m.id)), ...out.values()], cats: [...news.values()].map((m) => m.data.name) };
+  // 報告書での銘柄の名前を、資産に覚えさせる。次からは、家計簿で名前を変えても結び付く
+  for (const it of items) {
+    if (!it.v?.aka || !(it.on || it.st === 'same')) continue;
+    const r = out.get(it.v.asset) || ctx.record(it.v.asset),
+      names = [...new Set([...(r?.data.aka || []), ...it.v.aka])];
+    if (r && !r.deleted && r.kind === 'asset' && names.length > (r.data.aka || []).length)
+      out.set(it.v.asset, { id: it.v.asset, kind: 'asset', data: { ...r.data, aka: names } });
+  }
+  return {
+    after: ledger(),
+    items,
+    list: [...earn.made.filter((m) => news.has(m.id)), ...out.values()],
+    cats: [...news.values()].map((m) => m.data.name),
+  };
 }
 // 残りがないのに引き出した、残りより多く払った、持っていないのに売った、などの記録
 function faults(l) {

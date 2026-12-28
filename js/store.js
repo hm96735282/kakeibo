@@ -162,7 +162,7 @@ const sorted = (t) => ({ ...t, ...(t.refund && { refund: 'wait' }), ...view().cl
 export const txs = () =>
   memo('tx', () =>
     all('tx')
-      .map(sorted)
+      .map((t) => ({ ...sorted(t), ...(brokerOut() && isBroker('tx', t) && { hide: true }) }))
       .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.createdAt || 0) - (a.createdAt || 0))),
   );
 const allCats = () => memo('cats', () => view().cats.map((c) => ({ ...c, color: colorOf(c.id, c.color) })));
@@ -200,15 +200,15 @@ export const setting = (k, d) => {
 
 // ---------- 収入と、資産・借金 ----------
 // type は、給与や配当のように特別な扱いをするものだけに付く（tags.js の earnKind）。まとめたあとのカテゴリで決め、消したときは元のタグで決める
+const earnType = (t) => {
+  const s = sorted(t);
+  return earnKind([s.categoryId, s.genreId, s.subId].filter(Boolean)) || earnKind(t.tags || []);
+};
 export const incomes = () =>
   memo('income', () =>
     all('income').map((t) => {
-      const s = sorted(t);
-      return {
-        ...s,
-        type: earnKind([s.categoryId, s.genreId, s.subId].filter(Boolean)) || earnKind(t.tags || []),
-        ...(giftOut() && !t.flow && isGift(s) && { flow: true, gift: true }),
-      };
+      const s = { ...sorted(t), type: earnType(t) };
+      return (giftOut() && isGift(s)) || (brokerOut() && isBroker('income', t)) ? { ...s, flow: true, hide: true } : s;
     }),
   );
 // 仕送りのカテゴリ。用意したものか、自分で作った同じ名前の大カテゴリ。なければ undefined
@@ -217,11 +217,22 @@ const isGift = (t) => {
   const id = giftNode()?.id;
   return !!id && [t.categoryId, t.genreId, t.subId].includes(id);
 };
-// 仕送りを含めない設定か。含めないときは gift を付けて読み、収支にも、預金・現金と純資産にも入れない（money.js の run）。記録そのものは書き換えない
+// 証券会社との取引か。印（broker）を付けた記録はそれに従う。印がなければ、株式と配当だけを証券会社との取引とみなす。売買などの動きは銘柄に、税金は配当に従う
+export function isBroker(kind, t) {
+  if (typeof t.broker === 'boolean') return t.broker;
+  const up = (id) => (id && live(id) ? recs.get(id) : null);
+  if (kind === 'asset') return t.type === 'stock';
+  if (kind === 'income') return earnType(t) === 'dividend';
+  const to = up(kind === 'move' ? t.assetId : t.incomeId);
+  return !!to && to.kind !== 'tx' && isBroker(to.kind, to.data);
+}
+// 仕送りや、証券会社との取引を含めない設定か。含めないときは hide を付けて読み、収支にも、預金・現金と純資産にも入れない（money.js の run）。記録そのものは書き換えない
+export const brokerOut = () => setting('brokerOut') === true;
 export const giftOut = () => setting('giftOut') === true;
 export const interestIn = () => view().classify([INTEREST]);
-export const assets = () => memo('asset', () => all('asset'));
-export const moves = () => memo('move', () => all('move'));
+const marked = (kind) => all(kind).map((t) => (brokerOut() && isBroker(kind, t) ? { ...t, hide: true } : t));
+export const assets = () => memo('asset', () => marked('asset'));
+export const moves = () => memo('move', () => marked('move'));
 // 預金・現金は、この日の0円から数える（本人の決定）。以前の setting-start は使わない
 const START = { date: '2015-03-01', at: 0, cash: 0 };
 export const start = () => START;
@@ -232,7 +243,11 @@ const ledger = () => ({
   assets: assets(),
   moves: moves(),
   lent: setting('lentCash') === true,
+  seen: true,
 });
+// 含めないものも入れた帳簿。入力や履歴で、1件ずつの記録の残りや損益を出すのに使う
+export const fullMoney = (date) =>
+  brokerOut() || giftOut() ? memo(`full-${date}`, () => run({ ...ledger(), seen: false }, date)) : money(date);
 // その日の終わりの、預金・現金・資産・借金と、使い始めてからそこまでの動き
 export const money = (date) => memo(`money-${date}`, () => run(ledger(), date));
 export const valuesDue = () => memo(`due-${today()}`, () => dueValues(ledger(), today()));

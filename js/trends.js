@@ -12,7 +12,7 @@ const KINDS = () => [
   ['', '純資産'],
   ['cash', '預金・現金'],
   ...formRows().map((f) => [f.out, f.name]),
-  ['stock', '株式・投資信託'],
+  ...(S.brokerOut() ? [] : [['stock', '株式・投資信託']]),
   ['debt', '負債'],
 ];
 function spans() {
@@ -45,7 +45,7 @@ export const TRENDS = {
     // 収支の合計には入るが、収入にも支出にも入らないもの
     const extraOf = (q, sep = '　') => {
       const v = q.total - q.income + q.expense;
-      return v ? `${sep}${cash ? '株式の売買など' : '株式の値動きなど'} ${signed(v)}` : '';
+      return v ? `${sep}${S.brokerOut() ? '残高の調整など' : cash ? '株式の売買など' : '株式の値動きなど'} ${signed(v)}` : '';
     };
     return h`${trendNav()}<section class="card"><header><h2>${cash ? '現金収支' : '実収支'}の推移</h2></header><div class="legend"><span class="k in">${cash ? '収入' : '実収入'}</span><span class="k out">${cash ? '支出' : '実支出'}</span></div>${list.length ? pairs(list.map(({ q, ...r }) => ({ label: r.label, a: q.income, b: q.expense, tip: `${r.name}${r.part}\n収入 ${yen(q.income)}\n支出 ${yen(q.expense)}${extraOf(q, '\n')}${q.has ? `\n収支 ${signed(q.total)}` : '\n収入の記録なし'}` }))) : ''}</section>
         <section class="card"><div class="rows">${[...list].reverse().map(({ q, ...r }) => textLine(`${r.name}${r.part}`, q.has ? signed(q.total) : '—', `収入 ${yen(q.income)}　支出 ${yen(q.expense)}${extraOf(q)}${q.has ? '' : '　収入の記録なし'}`))}</div></section>`;

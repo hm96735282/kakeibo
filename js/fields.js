@@ -9,7 +9,7 @@ import { today, yen } from './lib.js';
 import { actions } from './registry.js';
 import { drawSheet, form } from './sheet.js';
 import { autoRefund } from './spend.js';
-import { catIcon, field } from './ui.js';
+import { catIcon, choices, field } from './ui.js';
 
 // メモは改行して何行でも書ける。書いた分だけ欄を広げる
 export const memoInput = (v) =>
@@ -80,6 +80,23 @@ export const dateInput = (f, label = '日付') =>
   f.id || f.newId || f.over || (f.kind === 'mv' && (f.from?.id || f.from?.over))
     ? field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`)
     : h`<div class="dt ${notToday(f)}">${field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`)}<button data-a="date-today">今日に戻す</button></div>`;
+// 証券会社との取引かどうかの印。株式は必ず証券会社との取引なので、ほかの記録のうち、あり得るものにだけ出す
+const kindIn = (f) => (f.kind === 'mv' ? 'asset' : f.kind);
+export const brokerPick = (f) => {
+  const may = { mv: f.mt === 'lend' && f.form === '債券', income: f.categoryId === 'n02', tx: f.genreId === 'k16-1' }[f.kind],
+    data = f.kind === 'mv' ? f : { ...f, tags: [f.categoryId, f.genreId, f.subId].filter(Boolean) };
+  return may || f.broker
+    ? h`<div class="field marks"><span>証券会社との取引</span><div class="chips" role="group" aria-label="証券会社との取引">${choices(
+        'broker',
+        [
+          ['1', 'はい'],
+          ['', 'いいえ'],
+        ],
+        S.isBroker(kindIn(f), data) ? '1' : '',
+      )}</div></div>`
+    : '';
+};
+export const brokerOf = (f) => (typeof f.broker === 'boolean' ? { broker: f.broker } : {});
 export const baseOf = (f, amount) => ({
   type: f.type,
   amount,
@@ -94,6 +111,10 @@ export const baseOf = (f, amount) => ({
 });
 
 Object.assign(actions, {
+  broker: (d) => {
+    form.broker = !!d.v;
+    drawSheet();
+  },
   // 入力シート
   pad: (d) => {
     if (d.v === 'ok') {

@@ -136,7 +136,7 @@ export function payNames(list) {
 export const FROM = { repay: 'debt', pay: 'due', waive: 'due', back: 'deposit', sell: 'stock' };
 export const assetName = (a) => (a.type === 'stock' ? `${a.name}（${ACCT[a.acct]}）` : a.name);
 export const balances = () => S.money(today());
-export const itemOf = (id) => balances().items.get(id);
+export const itemOf = (id) => S.fullMoney(today()).items.get(id);
 export const openItems = (type) =>
   type === 'due'
     ? S.txs()

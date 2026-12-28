@@ -15,7 +15,11 @@ import { choices, ui } from './ui.js';
 export const cashView = () => (ui.basis || 'cash') === 'cash';
 export const lentIn = () => S.setting('lentCash') === true;
 export const counts = (t) =>
-  t.inc ? true : t.entry ? cashView() && t.side === 'tx' : !t.excluded && (!t.refund || lentIn()) && (cashView() ? !t.due : !t.flow);
+  t.inc
+    ? true
+    : t.entry
+      ? cashView() && t.side === 'tx'
+      : !t.excluded && !t.hide && (!t.refund || lentIn()) && (cashView() ? !t.due : !t.flow);
 const counted = (tx) => tx.filter(counts).map((t) => (t.entry ? { ...t, excluded: false } : t));
 export const spent = (tx) => L.spent(counted(tx));
 export const groupSum = (tx, key) => L.groupSum(counted(tx), key);
@@ -26,15 +30,16 @@ export const catOf = (id) => S.catMap().get(id) || FLOWS[id];
 // カテゴリごとの集計に使う支出。現金収支では、返済などを、カテゴリとは別のものとして足す
 export const flows = (tx, r) => {
   if (!cashView()) return tx;
-  const es = entries().filter((e) => e.side === 'tx');
+  const es = entries().filter((e) => e.side === 'tx' && !unseen(e));
   return [
     ...tx.map((t) => (t.flow ? { ...t, orig: t, categoryId: flowId(t), genreId: null, subId: null } : t)),
     ...(r ? L.inRange(es, r) : es).map((e) => ({ ...e, orig: e, categoryId: flowId(e), genreId: null, subId: null, marks: [] })),
   ];
 };
 // 分析に使う収入。引き出しは、利息の分だけを実収入のカテゴリに入れる。現金収支では、借入なども別に足す
-// 設定で数えないもの（含めない仕送りと、返金前提の立替払い）。履歴と設定のほかの画面には、記録も説明も出さず、最初からなかったものとして見せる
-export const unseen = (t) => !!t.gift || (!!t.refund && !lentIn());
+// 設定で数えないもの（含めない仕送りや証券会社との取引と、返金前提の立替払い）。履歴と設定のほかの画面には、記録も説明も出さず、最初からなかったものとして見せる
+export const unseen = (t) => !!t.hide || (!!t.refund && !lentIn());
+export const seenAssets = () => S.assets().filter((a) => !a.hide);
 export const seenIncomes = () => S.incomes().filter((t) => !unseen(t));
 export const earnings = () =>
   entries().flatMap((e) => {
@@ -75,10 +80,13 @@ export const viewSeg = () =>
     ],
     ui.basis || 'cash',
   )}</div>`;
-export const BASIS = {
+const BASIS = {
   cash: '借入、借金返済、定期預金の出し入れなども数えます。未払いは、払うまで数えません。',
   net: '実収入と実支出に、株式の値動きなどを足したものです。未払いも数え、借入や返済などは数えません。',
+  plain: '実収入と実支出です。未払いも数え、借入や返済などは数えません。',
 };
+// 見方の説明。証券会社との取引を含めないときは、株式に触れない
+export const basisNote = (basis) => BASIS[basis === 'net' && S.brokerOut() ? 'plain' : basis];
 
 Object.assign(actions, {
   basis: (d) => {

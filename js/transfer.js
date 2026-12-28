@@ -46,14 +46,13 @@ const packFile = () => {
   };
 };
 // ファイルを選ぶ欄の処理。同じファイルをもう一度選べるように、欄は空に戻す
-export function onFile(fn) {
-  return async (el) => {
-    const file = el.files[0];
-    if (!file) return;
-    el.value = '';
-    await fn(file);
-  };
-}
+export const onFiles = (fn) => async (el) => {
+  const files = [...el.files];
+  if (!files.length) return;
+  el.value = '';
+  await fn(files);
+};
+const onFile = (fn) => onFiles(([file]) => fn(file));
 // 期限が来ていたら書き出す。iPhoneでは自動で書き出せないので、画面上のお知らせ(banner)に任せる
 // 同じ名前のタグをまとめたときの知らせ
 export const joinedText = () => {

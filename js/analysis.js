@@ -152,7 +152,7 @@ const ANALYSIS = {
       const mine = tx.filter((t) => t.marks.includes(one.id)),
         by = groupSum(mine, (t) => t.subId || t.genreId || t.categoryId),
         base = L.positiveSum(by),
-        all = S.txs().filter((t) => t.marks.includes(one.id));
+        all = S.txs().filter((t) => !t.hide && t.marks.includes(one.id));
       const kids = gs.filter((g) => g.parent === one.id),
         counted = mine.filter(counts),
         part = (list) => ({ sum: spent(list), count: list.length }),

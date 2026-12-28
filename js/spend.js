@@ -3,7 +3,7 @@ import * as L from './lib.js';
 import * as S from './store.js';
 import { duePays, dueTrail, toTx } from './assets.js';
 import { touch } from './dom.js';
-import { amountBox, baseOf, common, dateInput, entered, inputDate, memoInput, padKeys } from './fields.js';
+import { amountBox, baseOf, brokerOf, brokerPick, common, dateInput, entered, inputDate, memoInput, padKeys } from './fields.js';
 import { onlyIn } from './history.js';
 import { h } from './html.js';
 import { kindSeg, splitPick } from './kinds.js';
@@ -65,7 +65,7 @@ Object.assign(sheets, {
   tx(f) {
     return shell(
       f.title || (f.id || f.over ? '記録を編集' : '入力'),
-      h`${f.id || f.newId || f.over ? '' : kindSeg('tx')}${amountBox(f)}${dateInput(f)}${splitPick(f)}${common(f)}${taxBack(f)}
+      h`${f.id || f.newId || f.over ? '' : kindSeg('tx')}${amountBox(f)}${dateInput(f)}${splitPick(f)}${common(f)}${taxBack(f)}${brokerPick(f)}
       ${field('メモ', memoInput(f.memo))}`,
       f.pad
         ? padKeys()
@@ -102,6 +102,7 @@ Object.assign(submits, {
       excluded: !!f.excluded,
       ...(f.refund ? { refund: f.refund } : f.flow ? { flow: true } : f.due && { due: true }),
       createdAt: f.createdAt || Date.now(),
+      ...brokerOf(f),
       ...(f.recurringId && { recurringId: f.recurringId }),
       ...(f.incomeId && { incomeId: f.incomeId }),
       ...(f.importId && { importId: f.importId }),

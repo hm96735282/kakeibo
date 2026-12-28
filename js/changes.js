@@ -56,6 +56,7 @@ const FACTS = {
       ['メモ', d.memo],
       ['区分', d.refund ? splitName('lent') : d.flow ? '実支出に入れない' : '実支出'],
       ...(d.refund || d.flow ? [] : [['支払い状況', d.due ? '未払い' : '支払済']]),
+      brokerFact(d),
       ['集計', d.excluded ? '含めない' : '含める'],
     ];
   },
@@ -87,6 +88,7 @@ const SETTINGS = {
   yearType: (v) => `年の区切り: ${v === 'fiscal' ? '年度' : '暦年'}`,
   rate: (v) => `見込みの税率: ${v}%`,
   lentCash: (v) => `立替払い: ${v ? '自己負担' : '返金前提'}`,
+  brokerOut: (v) => `証券会社との取引: ${v ? '含めない' : '含める'}`,
   giftOut: (v) => `仕送り: ${v ? '含めない' : '含める'}`,
   refundOnce: () => '出張の記録をまとめて「立替払い」にした印',
   refundFee: () => '参加費の記録をまとめて「立替払い」にした印',
@@ -143,6 +145,7 @@ function changeRow({ id, kind, how, now, was }) {
   const t = S.describe(now);
   return h`<div class="row">${catIcon(S.catMap().get(t.categoryId))}<span class="mid"><span class="t">${now.name || [now.place, now.item, now.memo].filter(Boolean).join('・') || catNames(t)}</span><span class="s">${kind === 'tx' ? now.date.replace(/-/g, '/') : kind === 'reminder' ? `毎月${now.day === 31 ? '末日' : `${now.day}日`}` : freqLabel(now)}　${catNames(t)}</span>${lines}</span>${kind === 'reminder' ? '' : h`<span class="amt num">${yen(now.amount)}</span>`}</div>`;
 }
+const brokerFact = (d) => ['証券会社との取引', typeof d.broker === 'boolean' ? (d.broker ? 'はい' : 'いいえ') : ''];
 const partFacts = (d) => {
   const p = partsOf(d);
   return [
@@ -161,6 +164,7 @@ const ASSET_FACTS = {
     ['金額', yen(d.amount)],
     ['日付', d.date?.replace(/-/g, '/')],
     ['区分', d.flow ? '実収入に入れない' : '実収入'],
+    brokerFact(d),
     ['メモ', d.memo],
   ],
   asset: (d) => [
@@ -172,6 +176,7 @@ const ASSET_FACTS = {
     ['借入元', d.lender],
     ['毎月の返済', d.monthly ? `${dayName(d.day)}に${yen(d.monthly)}` : ''],
     ['戻る予定', d.due?.replace(/-/g, '/')],
+    brokerFact(d),
     ...partFacts(d),
   ],
   move: (d) => [

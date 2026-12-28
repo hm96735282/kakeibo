@@ -12,7 +12,7 @@ import { catIcon, catNames, catPath, color, dateText, fulldate } from './ui.js';
 import { priced } from './values.js';
 
 // 履歴と「最近の記録」の合計。見方の切り替えに関係なく、実支出と実収入を出す
-export const isReal = (t) => !t.entry && !t.excluded && (!t.refund || lentIn()) && !t.flow;
+export const isReal = (t) => !t.entry && !t.excluded && !t.hide && (!t.refund || lentIn()) && !t.flow;
 export const realOut = (list) => list.reduce((n, t) => (isReal(t) ? n + t.amount : n), 0);
 export const realIn = (list) =>
   list.reduce(
@@ -118,7 +118,7 @@ export const words = (e) =>
     : [e.title, e.sub]
   ).filter(Boolean);
 export function entries() {
-  const log = new Map(S.money(FAR).log.map((e) => [e.r.id, e])),
+  const log = new Map(S.fullMoney(FAR).log.map((e) => [e.r.id, e])),
     out = [],
     g = (v, name = '損益') => (v ? `${name} ${signed(v)}` : '');
   for (const t of S.incomes()) {
@@ -132,7 +132,7 @@ export function entries() {
         t.payer,
         t.about,
         a && assetName(a),
-        t.flow && !t.gift && '実収入に入れない',
+        t.flow && !t.hide && '実収入に入れない',
         t.est && '手取りから逆算',
         t.given && '総額を入力',
         t.memo,

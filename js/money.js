@@ -43,8 +43,15 @@ export const taxOn = (acct, gain, rate = RATE) => (acct === 'nisa' ? 0 : floor((
 // 日付の順。同じ日は、記録を作った順
 const byTime = (a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.at || 0) - (b.at || 0));
 
+// 含めない記録が、預金・現金をいくら動かしていたか
+const moved = (kind, r) => {
+  if (kind === 'income' || kind === 'back') return r.amount;
+  if (kind === 'sell') return r.amount - (r.tax || 0);
+  return kind === 'buy' || (kind === 'tx' && !r.due && !r.refund) || (kind === 'open' && !r.opening) ? -r.amount : 0;
+};
+// seen: 設定で含めない記録（hide）を、なかったものとして数える。付けなければ、すべて数える
 // until までの動きを順にたどり、残高と、動きの一覧（log）を返す
-export function run({ start, txs = [], incomes = [], assets = [], moves = [], lent = false }, until) {
+export function run({ start, txs = [], incomes = [], assets = [], moves = [], lent = false, seen = false }, until) {
   const s = { cash: start?.cash || 0, gone: 0, items: new Map() },
     log = [];
   if (!start || until < start.date) return { ...s, started: false, log, ...totals(s) };
@@ -68,6 +75,10 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
     const e = { date, kind, r, cash: 0, inc: 0, exp: 0, gain: 0, adj: 0, open: 0 },
       a = items.get(r.assetId),
       it = s.items.get(r.assetId);
+    if (r.hide && seen) {
+      s.gone += moved(kind, r);
+      continue;
+    } // 設定で含めない仕送りや証券会社との取引。なかったものとし、除いた預金・現金の合計だけを残す
     if (a?.type === 'deposit') e.form = a.form;
     if (kind === 'tx' && r.due) {
       e.exp = r.amount;
@@ -76,11 +87,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
       if (r.refund && !lent) continue;
       e.cash = -r.amount;
       e.exp = r.amount;
-    } else if (kind === 'income' && r.gift) {
-      s.gone += r.amount;
-      continue;
-    } // 設定で含めない仕送り。なかったものとし、除いた合計だけを残す
-    else if (kind === 'income') {
+    } else if (kind === 'income') {
       e.cash = e.inc = r.amount;
     } else if (kind === 'refund')
       continue; // 以前の画面で入れた「立替の戻り」。立替払いを数えないので、戻りも数えない
