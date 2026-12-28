@@ -118,14 +118,8 @@ export const EARNS = [top('n01', 0, '勤労収入', '💼', 23, [{ id: 'n01-1', 
 export const INTEREST = 'n02-1';
 // 1段だけだったころの収入の種類と、今のカテゴリ
 const EARN_OLD = { salary: ['n01', 'n01-1'], bonus: ['n01', 'n01-2'], interest: ['n02', INTEREST], dividend: ['n02', 'n02-2'], benefit: ['n03'] };
-const EARN_NAME = { 給与: 'salary', 賞与: 'bonus', 利息: 'interest', '配当・分配金': 'dividend', 給付: 'benefit' };
 // 給与の天引きや配当の税金のように、特別な扱いをする収入の種類。タグのIDの並びから決める
 export const earnKind = (ids) => Object.keys(EARN_OLD).find((k) => EARN_OLD[k].at(-1) !== 'n03' && ids.includes(EARN_OLD[k].at(-1))) || (ids.includes('n03') ? 'benefit' : '');
-// CSVに書かれたカテゴリ（「大 > 中 > 小」か、1段だけだったころの名前）を、名前の並びか、決まったIDにする
-export function earnPath(text) {
-  const parts = text.split(/[>＞]/).map((x) => x.trim()).filter(Boolean).slice(0, 3), old = parts.length === 1 && Object.keys(EARN_NAME).find((n) => nameKey(n) === nameKey(parts[0]));
-  return old ? { id: EARN_OLD[EARN_NAME[old]].at(-1), parts: { 給付: ['公的給付'], 給与: ['勤労収入', '給与'], 賞与: ['勤労収入', '賞与'] }[old] || ['金融収入', old] } : { parts };
-}
 // 1段だけだったころの記録を、タグの形にする。更新時刻はそのままなので、どの端末で変換しても同じ結果になる
 function earnForm(r) {
   if (r.kind === 'source') return { ...r, kind: 'tag', data: { type: 'earn', name: r.data.name, icon: r.data.icon, color: 17, order: 50, hidden: false, parent: null } };
