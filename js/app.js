@@ -174,12 +174,14 @@ const views = {
       </div></div>`;
   },
   history() {
-    const opt = (v, l, cur) => h`<option value="${v}" ${v === cur && 'selected'}>${l}</option>`;
-    return h`${head('履歴')}${seg('hist', ui.hist, [['list', '月ごと'], ['year', '年ごと'], ['all', '全期間'], ['cal', 'カレンダー']])}${seg('only', ui.only || '', [['', 'すべて'], ['tx', '支出'], ['income', '収入'], ['move', '資産・借金']])}
-      <div class="filters"><div class="search"><input type="search" data-i="q" value="${ui.q}" placeholder="お店・支払元・名目・メモ・金額で全期間を検索" aria-label="検索"></div>
-      ${catFilters('cat', 'mark')}
-      <select data-i="refund" aria-label="区分で絞り込む">${opt('', '区分: 指定なし', ui.refund)}${Object.entries(REFUND).map(([v, l]) => opt(v, l, ui.refund))}</select>
-      ${incFilters('payer', 'about')}</div>
+    const opt = (v, l, cur) => h`<option value="${v}" ${v === cur && 'selected'}>${l}</option>`, side = ui.only || '';
+    // 先に支出か収入を選び、その下に、選んだほうのカテゴリと絞り込みだけを出す
+    return h`${head('履歴')}${seg('hist', ui.hist, [['list', '月ごと'], ['year', '年ごと'], ['all', '全期間'], ['cal', 'カレンダー']])}
+      <div class="filters"><div class="search"><input type="search" data-i="q" value="${ui.q}" placeholder="お店・支払元・名目・メモ・金額で全期間を検索" aria-label="検索"></div></div>
+      ${seg('only', side, [['', 'すべて'], ['tx', '支出'], ['income', '収入'], ['move', '資産・借金']])}
+      ${side === 'move' ? '' : h`<div class="filters">${catFilters('cat', 'mark')}
+      ${side === 'income' ? '' : h`<select data-i="refund" aria-label="区分で絞り込む">${opt('', '区分: 指定なし', ui.refund)}${Object.entries(REFUND).map(([v, l]) => opt(v, l, ui.refund))}</select>`}
+      ${side === 'tx' ? '' : incFilters('payer', 'about')}</div>`}
       <div id="hist">${histBody()}</div>`;
   },
   analysis() {
@@ -256,14 +258,24 @@ function legendRows(gs) {
 }
 
 // カテゴリを大・中・小の順に選ぶ欄と、集計タグの欄。履歴の絞り込みと、分析の推移で使う。
+// 履歴で支出も収入も出しているときは、大カテゴリを2つに分けて並べる。選ぶと、支出か収入のほうへ切り替わる（checkFilters）
 // key は選んだいちばん下のカテゴリのIDを入れる ui の項目、mark は集計タグの項目
 function catFilters(key, mark) {
   const path = S.node(ui[key])?.path || [], gs = S.groups();
-  const sel = (lv, kids) => h`<select data-i="cat${lv}" data-key="${key}" aria-label="${LEVEL[lv]}で絞り込む" ${!kids.length && 'disabled'}>${option('', LEVEL[lv], path[lv - 1] || '')}${kids.map((n) => option(n.id, `${n.icon ? `${n.icon} ` : ''}${n.name}`, path[lv - 1] || ''))}</select>`;
-  return h`<div class="cat3" role="group" aria-label="カテゴリ">${sel(1, key === 'trendCat' ? sideCats() : [...S.categories(), ...S.earns()])}${sel(2, S.node(path[0])?.kids || [])}${sel(3, S.node(path[1])?.kids || [])}</div>${gs.length && !(key === 'trendCat' && isIn()) ? h`<select data-i="mark" data-key="${mark}" aria-label="集計タグで絞り込む">${option('', '集計タグ: 指定なし', ui[mark])}${gs.map((g) => option(g.id, `${g.parent ? '　' : ''}#${g.name}`, ui[mark]))}</select>` : ''}`;
+  const hist = key === 'cat', opts = (kids, lv) => kids.map((n) => option(n.id, `${n.icon ? `${n.icon} ` : ''}${n.name}`, path[lv - 1] || ''));
+  const tops = !hist ? sideCats() : ui.only === 'tx' ? S.categories() : ui.only === 'income' ? S.earns() : [...S.categories(), ...S.earns()], both = hist && !ui.only;
+  const sel = (lv, kids) => h`<select data-i="cat${lv}" data-key="${key}" aria-label="${LEVEL[lv]}で絞り込む" ${!kids.length && 'disabled'}>${option('', LEVEL[lv], path[lv - 1] || '')}${lv === 1 && both ? h`<optgroup label="支出">${opts(S.categories(), 1)}</optgroup><optgroup label="収入">${opts(S.earns(), 1)}</optgroup>` : opts(kids, lv)}</select>`;
+  return h`<div class="cat3" role="group" aria-label="カテゴリ">${sel(1, tops)}${sel(2, S.node(path[0])?.kids || [])}${sel(3, S.node(path[1])?.kids || [])}</div>${gs.length && !(hist ? ui.only === 'income' : isIn()) ? h`<select data-i="mark" data-key="${mark}" aria-label="集計タグで絞り込む">${option('', '集計タグ: 指定なし', ui[mark])}${gs.map((g) => option(g.id, `${g.parent ? '　' : ''}#${g.name}`, ui[mark]))}</select>` : ''}`;
 }
 // 消したり統合したりしたカテゴリや集計タグの絞り込みは外す
-const checkFilters = () => { for (const k of ['cat', 'trendCat']) if (ui[k] && S.node(ui[k])?.path.at(-1) !== ui[k]) ui[k] = ''; for (const k of ['mark', 'trendMark']) if (ui[k] && !groupName(ui[k])) ui[k] = ''; for (const [k, f] of [['payer', 'payer'], ['anPayer', 'payer'], ['about', 'about'], ['anAbout', 'about']]) if (ui[k] && !S.incomes().some((t) => fits(t[f], ui[k]))) ui[k] = ''; };
+const checkFilters = () => { for (const k of ['cat', 'trendCat']) if (ui[k] && S.node(ui[k])?.path.at(-1) !== ui[k]) ui[k] = ''; for (const k of ['mark', 'trendMark']) if (ui[k] && !groupName(ui[k])) ui[k] = ''; for (const [k, f] of [['payer', 'payer'], ['anPayer', 'payer'], ['about', 'about'], ['anAbout', 'about']]) if (ui[k] && !S.incomes().some((t) => fits(t[f], ui[k]))) ui[k] = ''; if (ui.cat) ui.only = S.isEarn(ui.cat) ? 'income' : 'tx'; else if (ui.payer || ui.about) ui.only = 'income'; };
+// 支出・収入を選び直したら、選んだほうにない絞り込みを外す
+function pickSide(v) {
+  ui.only = v;
+  if (!v || v === 'move' || S.isEarn(ui.cat) !== (v === 'income')) ui.cat = '';
+  if (v !== 'income') ui.payer = ui.about = '';
+  if (v === 'income' || v === 'move') ui.mark = ui.refund = '';
+}
 const belongs = (t, id) => [t.categoryId, t.genreId, t.subId, ...t.marks].includes(id);
 // 履歴に出す期間。全期間なら null
 const histRange = () => (ui.hist === 'all' ? null : ui.hist === 'year' ? L.yearRange(ui.year, firstMonth()) : L.periodRange(ui.period));
@@ -892,7 +904,7 @@ const actions = {
   submit: (d) => submit(!!d.next),
   period: (d) => { ui.period = L.addMonths(ui.period, Number(d.n)); ui.year = L.yearOf(ui.period, firstMonth()); ui.day = null; ui.limit = 300; render(true); },
   year: (d) => { ui.year += Number(d.n); ui.limit = 300; render(true); },
-  set: async (d) => { if (d.k === 'freq') { await S.setFreq(d.v); render(true); autoExport(); return; } ui[d.k] = d.v; if (d.k === 'hist' || d.k === 'only') ui.limit = 300; if (d.k === 'an') ui.anCat = ui.anGenre = ui.anMark = null; render(true); },
+  set: async (d) => { if (d.k === 'freq') { await S.setFreq(d.v); render(true); autoExport(); return; } if (d.k === 'only') pickSide(d.v); else ui[d.k] = d.v; if (d.k === 'hist' || d.k === 'only') ui.limit = 300; if (d.k === 'an') ui.anCat = ui.anGenre = ui.anMark = null; render(true); },
   day: (d) => { ui.day = ui.day === d.d ? null : d.d; render(true); },
   more: () => { ui.limit += 300; render(true); },
   'an-mark': (d) => { ui.anMark = d.id || null; ui.limit = 300; render(true); },
