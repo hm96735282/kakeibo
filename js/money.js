@@ -1,0 +1,122 @@
+// 収入と、資産・借金の計算。画面や保存に依存しない
+//
+// 記録の形（どれも { id, date, createdAt, … }）
+//   income: { type, amount, memo, stockId }        収入。配当や給与の税金は、別の支出の記録（incomeId あり）として持つ
+//   asset:  借金   { type: 'debt', name, lender, amount: これから払う合計, monthly, day, payFrom, opening }
+//           預けた { type: 'deposit', form, name, amount, due, opening }
+//           株式   { type: 'stock', name, acct: 'nisa' | 'tokutei', opening: { cost, book } | なし }
+//   move:   返した { type: 'repay', assetId, amount, left: 返したあとの残り（指定したときだけ） }
+//           戻った { type: 'back', assetId, amount, part }     買った { type: 'buy', assetId, amount }
+//           売った { type: 'sell', assetId, amount, tax, held, sold }（held と sold は一部だけのとき）
+//           時価   { type: 'value', assetId, amount, rate }    合わせた { type: 'set', amount: 実際の額 }
+// start: { date, at, cash, advance }  使い始めた日と、そのときの「ふだんのお金」と、会社から戻っていない立替
+// opening の付いた資産・借金は、前からあったもの。登録しても、ふだんのお金は動かない
+import { addMonths, dueDates, periodRange } from './lib.js';
+
+export const RATE = 20.315; // 上場株式などの利益と配当にかかる税率（%）。所得税など15.315%と住民税5%
+const NATIONAL = 15.315, LOCAL = 5;
+const floor = (n) => Math.floor(n + 1e-6);
+// 年末の時価から引く、見込みの税金。もうけがないときと、NISAは0
+export const taxOn = (acct, gain, rate = RATE) => (acct === 'nisa' ? 0 : floor((Math.max(0, gain) * rate) / 100));
+// 配当から引かれる税金。国の税金と住民税は、それぞれ1円未満を切り捨てる
+export const dividendTax = (acct, gross, rate = RATE) => (acct === 'nisa' ? 0 : rate === RATE ? floor((gross * NATIONAL) / 100) + floor((gross * LOCAL) / 100) : floor((gross * rate) / 100));
+
+// 日付の順。同じ日は、記録を作った順
+const byTime = (a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.at || 0) - (b.at || 0));
+
+// until までの動きを順にたどり、残高と、動きの一覧（log）を返す
+export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, until) {
+  const s = { cash: start?.cash || 0, advance: start?.advance || 0, items: new Map() }, log = [];
+  if (!start || until < start.date) return { ...s, started: false, log, ...totals(s) };
+  const from = { date: start.date, at: start.at };
+  const items = new Map(assets.map((a) => [a.id, a]));
+  const events = [
+    ...txs.filter((t) => !t.excluded).map((t) => ({ kind: 'tx', date: t.date, at: t.createdAt, r: t })),
+    ...incomes.map((t) => ({ kind: 'income', date: t.date, at: t.createdAt, r: t })),
+    ...assets.filter((a) => a.type !== 'stock' || a.opening).map((a) => ({ kind: 'open', date: a.date, at: a.createdAt, r: a })),
+    ...moves.map((m) => ({ kind: m.type, date: m.date, at: m.createdAt, r: m })),
+  ].filter((e) => e.date <= until && byTime(e, from) >= 0).sort(byTime);
+  const stock = (id) => { if (!s.items.has(id)) s.items.set(id, { id, type: 'stock', cost: 0, book: 0 }); return s.items.get(id); };
+  for (const { kind, date, r } of events) {
+    // cash: ふだんのお金の増減, inc・exp: 収入と支出, adv: 立替中の増減, gain: 損益, adj: 合わせた分, open: あとから登録した分
+    const e = { date, kind, r, cash: 0, inc: 0, exp: 0, adv: 0, gain: 0, adj: 0, open: 0 }, a = items.get(r.assetId), it = s.items.get(r.assetId);
+    if (kind === 'tx') { e.cash = -r.amount; e.exp = r.amount; if (r.refund) e.adv = r.amount; }
+    else if (kind === 'income') { e.cash = e.inc = r.amount; if (r.type === 'refund') e.adv = -Math.min(Math.max(0, s.advance), r.amount); }
+    else if (kind === 'open') {
+      if (r.type === 'stock') { Object.assign(stock(r.id), { cost: r.opening.cost, book: r.opening.book }); e.open = r.opening.book; }
+      else {
+        s.items.set(r.id, { id: r.id, type: r.type, left: r.amount });
+        const sign = r.type === 'debt' ? 1 : -1;
+        if (r.opening) e.open = -sign * r.amount; else e.cash = sign * r.amount;
+      }
+    } else if (kind === 'set') { e.cash = e.adj = r.amount - s.cash; }
+    else if (!a) continue; // 消した資産の動き
+    else if (kind === 'repay') {
+      if (!it) continue;
+      const paid = Math.min(r.amount, it.left), left = r.left ?? it.left - paid;
+      e.cash = -paid; e.gain = it.left - paid - left; it.left = left; e.paid = paid; // 繰り上げて減った利息は利益
+    } else if (kind === 'back') {
+      if (!it) continue;
+      const left = r.part ? Math.max(0, it.left - r.amount) : 0, over = r.amount - (it.left - left);
+      e.cash = r.amount; it.left = left; if (over >= 0) { e.inc = over; e.interest = over; } else e.gain = over;
+    } else if (kind === 'buy') { const x = stock(r.assetId); x.cost += r.amount; x.book += r.amount; e.cash = -r.amount; }
+    else if (kind === 'sell') {
+      const x = stock(r.assetId), q = r.held ? Math.min(1, r.sold / r.held) : 1, book = Math.round(x.book * q), net = r.amount - (r.tax || 0);
+      e.cash = net; e.gain = net - book; e.book = book; x.book -= book; x.cost -= Math.round(x.cost * q); if (x.price) x.price = null;
+    } else if (kind === 'value') {
+      const x = stock(r.assetId); if (!x.cost && !x.book) continue;
+      const tax = taxOn(a.acct, r.amount - x.cost, r.rate), book = r.amount - tax;
+      e.gain = book - x.book; e.was = x.book; Object.assign(x, { book, price: r.amount, tax, valued: date }); e.book = book;
+    }
+    s.cash += e.cash; s.advance += e.adv; log.push(e);
+  }
+  return { ...s, started: true, log, ...totals(s) };
+}
+function totals(s) {
+  const of = (type) => [...s.items.values()].filter((x) => x.type === type).reduce((n, x) => n + (type === 'stock' ? x.book : x.left), 0);
+  const deposit = of('deposit'), stock = of('stock'), debt = of('debt'), assets = s.cash + s.advance + deposit + stock;
+  return { deposit, stock, debt, assets, net: assets - debt };
+}
+// 期間の中の合計。純資産の増減 = 収入 − 支出 + 立替中の増減 + 損益 + 合わせた分 + あとから登録した分
+export function sums(log, start, end) {
+  const t = { cash: 0, inc: 0, exp: 0, adv: 0, gain: 0, adj: 0, open: 0 };
+  for (const e of log) if (e.date >= start && e.date <= end) for (const k of Object.keys(t)) t[k] += e[k];
+  return t;
+}
+
+// 毎月の返済のうち、まだ記録していない分。IDは借金と日付から決め、どちらの端末で作っても1つになる
+export function duePayments(data, exists, until) {
+  const out = [];
+  for (const a of data.assets) {
+    if (a.type !== 'debt' || !a.monthly || !data.start) continue;
+    for (const date of dueDates({ freq: 'monthly', day: a.day, start: a.payFrom || a.date, active: true }, until)) {
+      const id = `pay-${a.id}-${date}`, at = Date.parse(`${date}T00:00:00Z`);
+      if (date <= a.date || exists(id)) continue;
+      const left = run({ ...data, moves: [...data.moves, ...out.map((r) => ({ ...r.data, id: r.id }))] }, date).items.get(a.id)?.left || 0;
+      if (left <= 0) break;
+      out.push({ id, kind: 'move', updatedAt: at, data: { type: 'repay', assetId: a.id, amount: Math.min(a.monthly, left), date, auto: true, createdAt: at } });
+    }
+  }
+  return out;
+}
+// 次の返済日。返し終わる年月も、毎月の額のまま返したときの見込みで出す
+export function nextPayment(a, left, today) {
+  if (!a.monthly || left <= 0) return null;
+  let ym = today.slice(0, 7); const at = (m) => { const end = periodRange(m).end; const d = `${m}-${String(a.day).padStart(2, '0')}`; return d > end ? end : d; };
+  while (at(ym) <= today || at(ym) < (a.payFrom || '')) ym = addMonths(ym, 1);
+  const times = Math.ceil(left / a.monthly);
+  return { date: at(ym), amount: Math.min(a.monthly, left), times, last: addMonths(ym, times - 1) };
+}
+// 年末の時価がまだ入っていない年と銘柄。古い年から順に入れる
+export const valueId = (assetId, year) => `val-${assetId}-${year}`;
+export function dueValues(data, today) {
+  if (!data.start) return null;
+  const has = new Set(data.moves.filter((m) => m.type === 'value').map((m) => `${m.assetId}-${m.date.slice(0, 4)}`));
+  for (let y = Number(data.start.date.slice(0, 4)); `${y}-12-31` <= today; y++) {
+    const list = heldAt(data, y).filter((x) => !has.has(`${x.id}-${y}`));
+    if (list.length) return { year: y, ids: list.map((x) => x.id) };
+  }
+  return null;
+}
+// その年の12月31日に持っていた株式と、時価に直す前の帳簿の額
+export const heldAt = (data, year) => [...run({ ...data, moves: data.moves.filter((m) => !(m.type === 'value' && m.date === `${year}-12-31`)) }, `${year}-12-31`).items.values()].filter((x) => x.type === 'stock' && (x.cost > 0 || x.book > 0));

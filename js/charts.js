@@ -69,3 +69,19 @@ export function columns(data, fill = 'var(--c1)') {
       <text x="${c}" y="${H - 8}" class="tick" text-anchor="middle">${showLabel(i, data.length) && d.label}</text></g>`;
   })}</svg>`;
 }
+
+// 月ごとの収入（a）と支出（b）を、2本ずつ並べる
+export function pairs(data) {
+  const W = width(), H = 230, L = 52, B = 24, T = 10, max = niceMax(Math.max(0, ...data.flatMap((d) => [d.a, d.b])) / 4) * 4, { y, ticks } = frame(W, H, L, B, T, max);
+  const bw = (W - L) / data.length, w = Math.min(15, bw / 2 - 2);
+  const bar = (x, v, fill) => { if (v <= 0) return ''; const top = y(v), r = Math.min(3, y(0) - top); return h`<path fill="${fill}" d="M${x} ${y(0)}V${top + r}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}V${y(0)}Z"/>`; };
+  return h`<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="月ごとの収入と支出">${ticks}${data.map((d, i) => { const x = L + i * bw, c = x + bw / 2; return h`<g class="hit" data-tip="${d.tip}"><rect x="${x}" y="${T}" width="${bw}" height="${H - T - B}" class="hitbox"/>${bar(c - w - 1, d.a, 'var(--c3)')}${bar(c + 1, d.b, 'var(--c2)')}<text x="${c}" y="${H - 6}" class="tick" text-anchor="middle">${showLabel(i, data.length) && d.label}</text></g>`; })}</svg>`;
+}
+// 資産（up）を0より上、負債（down）を0より下に描き、純資産（net）を線で重ねる
+export function worth(data) {
+  const W = width(), H = 250, L = 56, B = 24, T = 10, up = Math.max(0, ...data.map((d) => d.up)), low = Math.max(0, ...data.map((d) => Math.max(d.down, -d.net, -d.up))), step = niceMax((up + low) / 4);
+  const max = Math.max(1, Math.ceil(up / step)) * step, min = -Math.ceil(low / step) * step, { y, ticks } = frame(W, H, L, B, T, max, min, Math.round((max - min) / step));
+  const n = Math.max(6, data.length), bw = (W - L) / n, w = Math.min(24, bw - 7), at = (i) => L + bw * (i + 0.5), box = (i, v, fill) => { const a = y(Math.max(v, 0)), b = y(Math.min(v, 0)); return b - a > 0 ? h`<rect x="${at(i) - w / 2}" y="${a}" width="${w}" height="${b - a}" rx="${Math.min(3, (b - a) / 2)}" fill="${fill}" opacity=".7"/>` : ''; };
+  return h`<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="純資産の推移">${ticks}<line x1="${L}" x2="${W}" y1="${y(0)}" y2="${y(0)}" class="zero"/>${data.map((d, i) => h`<g class="hit" data-tip="${d.tip}"><rect x="${L + bw * i}" y="${T}" width="${bw}" height="${H - T - B}" class="hitbox"/>${box(i, d.up, 'var(--c1)')}${box(i, -d.down, 'var(--c4)')}<text x="${at(i)}" y="${H - 6}" class="tick" text-anchor="middle">${showLabel(i, data.length) && d.label}</text></g>`)}
+    <path d="${data.map((d, i) => `${i ? 'L' : 'M'}${at(i)} ${y(d.net)}`).join('')}" class="net-line"/>${data.map((d, i) => h`<circle cx="${at(i)}" cy="${y(d.net)}" r="3.5" class="net-dot"/>`)}</svg>`;
+}

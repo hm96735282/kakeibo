@@ -1,5 +1,6 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
 import { changeKind, colorOf, exportDue, findPath, freeColor, generateRecurring, joinTwins, newerRecords, packRecords, pendingReminders, refundByDefault, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { duePayments, dueValues, heldAt, run } from './money.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
 const ua = navigator.userAgent;
@@ -90,6 +91,7 @@ export const setFreq = (v) => inOrder(async () => { await write((s, m) => m.put(
 // いちばん古い未保存の変更から、選んだ間隔がたったか
 export const autoDue = () => dirtyCount() > 0 && !!meta.dirtySince && exportDue(meta.freq, localDate(meta.dirtySince), today());
 const localDate = (ms) => { const d = new Date(ms); return new Date(ms - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+export const record = (id) => recs.get(id);
 export const exists = (id) => recs.has(id);
 export const live = (id) => recs.has(id) && !recs.get(id).deleted;
 
@@ -117,6 +119,19 @@ export const marksOn = (path) => view().marksOn(path.filter(Boolean));
 export const effective = (path, own, off) => view().effective(path.filter(Boolean), own, off);
 export const catMap = () => memo('catm', () => new Map(categories().map((c) => [c.id, c])));
 export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r && !r.deleted ? r.data.value : d; };
+
+// ---------- 収入と、資産・借金 ----------
+export const incomes = () => memo('income', () => all('income'));
+export const assets = () => memo('asset', () => all('asset'));
+export const moves = () => memo('move', () => all('move'));
+export const start = () => setting('start', null);
+const ledger = () => ({ start: start(), txs: txs(), incomes: incomes(), assets: assets(), moves: moves() });
+// その日の終わりの、ふだんのお金・資産・借金と、使い始めてからそこまでの動き
+export const money = (date) => memo(`money-${date}`, () => run(ledger(), date));
+export const valuesDue = () => memo(`due-${today()}`, () => dueValues(ledger(), today()));
+export const held = (year) => heldAt(ledger(), year);
+// 収入から引かれた税金などの支出
+export const deductions = (id) => txs().filter((t) => t.incomeId === id).sort((a, b) => (a.id < b.id ? -1 : 1));
 
 // ---------- 書き込み ----------
 const same = (a, b) => !!b && !!a.deleted === !!b.deleted && Object.keys({ ...a.data, ...b.data }).every((k) => JSON.stringify(a.data[k]) === JSON.stringify(b.data[k]));
@@ -266,6 +281,9 @@ export const isOldSet = () => categories().some((c) => BEFORE.includes(c.id)) ||
 export async function runRecurring() {
   const news = generateRecurring(recurring(), exists, today());
   if (news.length) await put(news);
+  // 借金の毎月の返済も、その日が来たら記録する
+  const pays = duePayments(ledger(), exists, today());
+  if (pays.length) await put(pays);
   return news.length;
 }
 
