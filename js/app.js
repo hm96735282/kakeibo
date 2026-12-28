@@ -984,9 +984,9 @@ const actions = {
   'pick-genre': (d) => { if (form.kind === 'mv') return W.leaveLoan(form.categoryId, S.isLoan(d.id) ? null : d.id); if (form.kind === 'income' && S.isLoan(d.id)) return W.toLoan(); form.genreId = form.genreId === d.id ? null : d.id; form.subId = null; autoRefund(form); drawSheet(); },
   'pick-sub': (d) => { form.subId = form.subId === d.id ? null : d.id; drawSheet(); },
   'del-tx': () => {
-    const pays = W.duePays(form.id), ids = [form.id, ...pays.flatMap((m) => [m.id, `fee-${m.id}`].filter((id) => S.record(id) && !S.record(id).deleted))];
+    const pays = W.duePays(form.id), ids = [form.id, ...W.dueTrail(form.id)];
     const go = async () => { closeSheet(); await S.remove(ids); render(true); toast('削除しました', { label: '元に戻す', fn: async () => { await S.restoreDeleted(ids); render(true); } }); };
-    if (pays.length) confirmSheet('この支出を削除しますか？', `この支出の支払いなどの記録${pays.length}件と、その手数料も消えます。`, '削除する', go); else return go();
+    if (pays.length) confirmSheet('この支出を削除しますか？', `この支出の支払いなどの記録${pays.length}件と、その手数料も消えます。ほかの未払いとまとめて払っていたときは、ほかの分と手数料は残ります。`, '削除する', go); else return go();
   },
   'date-today': () => { form.date = today(); drawSheet(); },
   'dup-tx': () => { const { id, createdAt, recurringId, importId, incomeId, refundSet, ...o } = form; openSheet({ ...o, refundSet: !!o.refund, date: inputDate() }); toast('複製しました。内容を確認して保存してください'); },

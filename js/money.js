@@ -20,6 +20,14 @@
 // opening の付いた資産・借金は、前からあったもの。登録しても、預金・現金は動かない
 import { addMonths, dueDates, periodRange } from './lib.js';
 
+// 払った額 paid を、選んだ未払い rows（古い順。left は残り、set は自分で決めた額か null）に割り当てる
+// fee を決めていなければ、残りの合計を超えた分を手数料にする。over は、どこにも充てていない額（足りなければマイナス）
+export function spread(rows, paid, fee = null) {
+  let pool = paid - (fee || 0) - rows.reduce((n, r) => n + (r.set ?? 0), 0);
+  const offs = rows.map((r) => { if (r.set !== null && r.set !== undefined) return r.set; const v = Math.min(r.left, Math.max(0, pool)); pool -= v; return v; });
+  const more = fee === null && pool > 0 ? pool : 0;
+  return { offs, fee: fee ?? more, over: pool - more, rest: rows.reduce((n, r, i) => n + r.left - offs[i], 0) };
+}
 export const RATE = 20.315; // 上場株式などの利益と配当にかかる税率（%）。所得税など15.315%と住民税5%
 const floor = (n) => Math.floor(n + 1e-6);
 // 年末の時価から引く、見込みの税金。もうけがないときと、NISAは0
