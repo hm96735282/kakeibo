@@ -651,8 +651,7 @@ const tripNow = (f) => { const left = S.tripTargets(); return left.find((t) => t
 const sheets = {
   tx(f) {
     return shell(f.title || (f.id ? '記録を編集' : '入力'), h`${f.id || f.newId ? '' : W.kindSeg('tx')}${amountBox(f)}${field('日付', h`<input type="date" data-f="date" value="${f.date}" required>`)}${W.splitPick(f)}${common(f)}${taxBack(f)}
-      ${field('メモ', memoInput(f.memo))}
-      ${field('集計', h`<span style="display:flex;align-items:center;gap:10px"><input type="checkbox" data-f="excluded" ${f.excluded && 'checked'}>集計に含めない</span>`)}`,
+      ${field('メモ', memoInput(f.memo))}`,
     f.pad ? padKeys() : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="del-tx">削除</button><button class="btn" data-a="dup-tx">複製</button>` : f.newId ? '' : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`);
   },
   rec(f) {
@@ -804,7 +803,7 @@ async function submit(next) {
     if (f.kind === 'tx') {
       if (!L.isDate(f.date)) return toast('日付を入力してください');
       const paid = f.id ? W.duePays(f.id) : [], due = f.due && !f.refund && !f.flow;
-      if (due && (amount <= 0 || f.excluded)) return toast(f.excluded ? '「未払い」の支出は、集計に含めてください' : '「未払い」の支出は、0より大きい金額にしてください');
+      if (due && amount <= 0) return toast('「未払い」の支出は、0より大きい金額にしてください');
       if (paid.length && !due) return toast('支払いの記録があるので、「未払い」のままにしてください。変えるときは、先に履歴から支払いの記録を削除します');
       if (paid.length && amount < paid.reduce((n, m) => n + m.amount, 0)) return toast('すでに払った額より少なくはできません');
       if (paid.some((m) => m.date < f.date)) return toast('支払いの記録より後の日付にはできません');
