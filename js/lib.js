@@ -24,6 +24,8 @@ export const yearMonths = (y, first = 1) => Array.from({ length: 12 }, (_, i) =>
 export const yearRange = (y, first = 1) => ({ start: `${y}-${pad(first)}-01`, end: periodRange(addMonths(`${y}-${pad(first)}`, 11)).end });
 
 // ---------- 金額 ----------
+// 出たお金は「−」、入ったお金は「+」を付ける。符号はお金の動いた向き
+export const signed = (n) => `${n < 0 ? '−' : n ? '+' : ''}¥${Math.abs(n).toLocaleString('ja-JP')}`;
 export const yen = (n) => `${n < 0 ? '−' : ''}¥${Math.abs(n).toLocaleString('ja-JP')}`;
 export const compact = (n) => {
   const a = Math.abs(n), s = n < 0 ? '−' : '';
@@ -90,7 +92,7 @@ const isOldForm = (r) => r.kind === 'category' || ((r.kind === 'tx' || r.kind ==
 // ---------- 収入のカテゴリ ----------
 // 支出と同じ大・中・小のタグで、大カテゴリの type を earn にする（以前の、使わなくなった収入のカテゴリは income）
 const top = (id, order, name, icon, color, genres = []) => ({ id, kind: 'category', data: { type: 'earn', name, icon, color, order, hidden: false, genres } });
-export const EARNS = [top('n01', 0, '勤労収入', '💼', 23, [{ id: 'n01-1', name: '給与' }, { id: 'n01-2', name: '賞与' }]), top('n02', 1, '金融収入', '🏦', 30, [{ id: 'n02-1', name: '利息' }, { id: 'n02-2', name: '配当・分配金' }]),
+export const EARNS = [top('n01', 0, '勤労収入', '💼', 23, [{ id: 'n01-1', name: '給与' }, { id: 'n01-2', name: '賞与' }, { id: 'n01-3', name: '手当' }]), top('n02', 1, '金融収入', '🏦', 30, [{ id: 'n02-1', name: '利息' }, { id: 'n02-2', name: '配当・分配金' }]),
   top('n03', 2, '公的給付', '🏛️', 21, [{ id: 'n03-1', name: '特別給付金' }]), top('n04', 3, '保険金', '🛡️', 29, [{ id: 'n04-1', name: '海外旅行保険', subs: [{ id: 'n04-1-1', name: '治療費用' }, { id: 'n04-1-2', name: '遅延見舞金' }] }])];
 export const INTEREST = 'n02-1';
 // 1段だけだったころの収入の種類と、今のカテゴリ
@@ -237,8 +239,8 @@ export const colorOf = (id, color) => { const n = /^k\d+$/.test(id) ? Number(id.
 // 新しい大カテゴリには、まだ使っていない色を付ける
 export const freeColor = (cats) => COLORS.find((n) => !cats.some((c) => c.color === n)) ?? COLORS[cats.length % COLORS.length];
 
-// 会社から後で払い戻される、出張の交通費（k10-1）と宿泊費（k10-2）
-export const refundByDefault = (t) => ['k10-1', 'k10-2'].includes(t.genreId);
+// 会社から後で払い戻される、出張の交通費（k10-1）・宿泊費（k10-2）・参加費（k10-3）
+export const refundByDefault = (t) => ['k10-1', 'k10-2', 'k10-3'].includes(t.genreId);
 
 // ---------- 未保存の変更 ----------
 const sameData = (a, b) => Object.keys({ ...a, ...b }).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));

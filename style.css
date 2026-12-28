@@ -151,7 +151,7 @@ dialog[open]{display:flex;flex-direction:column}
 
 /* グラフ */
 .donut{display:block;width:min(240px,70%);margin:0 auto 10px}
-.donut path{stroke:var(--surface);stroke-width:2}
+.donut path{stroke:var(--surface);stroke-width:1.4}
 .d-icon{font-size:12px;text-anchor:middle;dominant-baseline:central;pointer-events:none}
 .row .sw{flex:none;width:12px;height:12px;border-radius:4px;background:var(--c)}
 .legend-rows{margin:4px -16px -8px}.legend-rows .row{min-height:48px;padding-block:6px}
@@ -273,3 +273,7 @@ div.sumline{display:flex;align-items:center;justify-content:space-between;gap:12
 .ptable{width:100%;border-collapse:collapse;font-size:.82rem;margin-top:8px}.ptable th,.ptable td{padding:6px 4px;border-top:1px solid var(--line);text-align:right;white-space:nowrap}.ptable th:first-child,.ptable td:first-child{text-align:left}
 
 .filters.two.in{grid-template-columns:repeat(2,minmax(0,1fr))}
+
+.day.in{padding:12px 0 2px;border-top:1px solid var(--line)}header+.day.in{padding-top:4px;border-top:0}
+.sum{margin:0 4px 12px}.sum p:first-child{display:flex;flex-wrap:wrap;gap:2px 16px}.sum .sub{margin-top:2px}
+.nb{white-space:nowrap;margin-right:8px}

@@ -10,7 +10,9 @@
 //           戻った { type: 'back', assetId, amount, part }     買った { type: 'buy', assetId, amount }
 //           売った { type: 'sell', assetId, amount, tax, held, sold }（held と sold は一部だけのとき）
 //           時価   { type: 'value', assetId, amount, rate }    合わせた { type: 'set', amount: 実際の額 }（以前の画面で入れたものだけ。口座の残高は入力しない）
-// start: { date, at, cash, advance }  使い始めた日と、そのときの「預金・現金」と、会社から戻っていない立替
+// start: { date, at, cash }  使い始めた日と、そのときの「預金・現金」
+// 立替払い（refund の付いた支出）は、同じ額があとで戻るものとみなし、支出にも預金・現金にも数えない。戻った分は記録しない。
+// lent: true なら（設定で「含める」を選んだとき）預金・現金から引き、同じ額を立替払いの合計（s.lent）に入れる。純資産はどちらでも変わらない
 //           払った { type: 'pay', assetId: 支出のID, amount: 元の額のうち払った分, part }  手数料は別の支出（fee-<ID>）にする
 //           払わないことにした { type: 'waive', assetId: 支出のID, amount }
 // due: true の支出は、まだ払っていない。預金・現金は減らさず、同じ額の負債（type: 'due'）にする
@@ -27,8 +29,8 @@ export const taxOn = (acct, gain, rate = RATE) => (acct === 'nisa' ? 0 : floor((
 const byTime = (a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.at || 0) - (b.at || 0));
 
 // until までの動きを順にたどり、残高と、動きの一覧（log）を返す
-export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, until) {
-  const s = { cash: start?.cash || 0, advance: start?.advance || 0, items: new Map() }, log = [];
+export function run({ start, txs = [], incomes = [], assets = [], moves = [], lent = false }, until) {
+  const s = { cash: start?.cash || 0, lent: 0, items: new Map() }, log = [];
   if (!start || until < start.date) return { ...s, started: false, log, ...totals(s) };
   const from = { date: start.date, at: start.at };
   const items = new Map(assets.map((a) => [a.id, a]));
@@ -41,12 +43,12 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, 
   const it0 = (id) => s.items.get(id);
   const stock = (id) => { if (!s.items.has(id)) s.items.set(id, { id, type: 'stock', cost: 0, book: 0 }); return s.items.get(id); };
   for (const { kind, date, r } of events) {
-    // cash: 預金・現金の増減, inc・exp: 収入と支出, adv: 立替中の増減, gain: 損益, adj: 合わせた分, open: あとから登録した分
-    const e = { date, kind, r, cash: 0, inc: 0, exp: 0, adv: 0, gain: 0, adj: 0, open: 0 }, a = items.get(r.assetId), it = s.items.get(r.assetId);
+    // cash: 預金・現金の増減, inc・exp: 収入と支出, gain: 損益, adj: 合わせた分, open: あとから登録した分
+    const e = { date, kind, r, cash: 0, inc: 0, exp: 0, gain: 0, adj: 0, open: 0 }, a = items.get(r.assetId), it = s.items.get(r.assetId);
     if (kind === 'tx' && r.due) { e.exp = r.amount; s.items.set(r.id, { id: r.id, type: 'due', left: r.amount }); }
-    else if (kind === 'tx') { e.cash = -r.amount; if (r.refund) e.adv = r.amount; else e.exp = r.amount; } // 立替払い（refund）は、支出ではなく立替中の資産
+    else if (kind === 'tx') { if (!r.refund) { e.cash = -r.amount; e.exp = r.amount; } else if (lent) { e.cash = -r.amount; s.lent += r.amount; } }
     else if (kind === 'income') { e.cash = e.inc = r.amount; }
-    else if (kind === 'refund') { const back = Math.min(Math.max(0, s.advance), r.amount); e.cash = r.amount; e.adv = -back; e.adj = r.amount - back; } // 立替中より多く戻った分は、記録し忘れとみなす
+    else if (kind === 'refund') continue; // 以前の画面で入れた「立替の戻り」。立替払いを数えないので、戻りも数えない
     else if (kind === 'open') {
       if (r.type === 'stock') { Object.assign(stock(r.id), { cost: r.opening.cost, book: r.opening.book }); e.open = r.opening.book; }
       else {
@@ -78,18 +80,18 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, 
       const tax = taxOn(a.acct, r.amount - x.cost, r.rate), book = r.amount - tax;
       e.gain = book - x.book; e.was = x.book; Object.assign(x, { book, price: r.amount, tax, valued: date }); e.book = book;
     }
-    s.cash += e.cash; s.advance += e.adv; log.push(e);
+    s.cash += e.cash; log.push(e);
   }
   return { ...s, started: true, log, ...totals(s) };
 }
 function totals(s) {
   const of = (type) => [...s.items.values()].filter((x) => x.type === type).reduce((n, x) => n + (type === 'stock' ? x.book : x.left), 0);
-  const deposit = of('deposit'), stock = of('stock'), due = of('due'), debt = of('debt') + due, assets = s.cash + s.advance + deposit + stock;
+  const deposit = of('deposit'), stock = of('stock'), due = of('due'), debt = of('debt') + due, assets = s.cash + s.lent + deposit + stock;
   return { deposit, stock, due, debt, assets, net: assets - debt };
 }
 // 期間の中の合計。純資産の増減 = 収入 − 支出 + 損益 + 合わせた分 + あとから登録した分
 export function sums(log, start, end) {
-  const t = { cash: 0, inc: 0, exp: 0, adv: 0, gain: 0, adj: 0, open: 0 };
+  const t = { cash: 0, inc: 0, exp: 0, gain: 0, adj: 0, open: 0 };
   for (const e of log) if (e.date >= start && e.date <= end) for (const k of Object.keys(t)) t[k] += e[k];
   return t;
 }

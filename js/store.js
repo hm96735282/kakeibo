@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { EARNS, INTEREST, changeKind, colorOf, exportDue, findPath, freeColor, earnKind, generateRecurring, joinTwins, newerRecords, packRecords, pendingReminders, refundByDefault, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { EARNS, INTEREST, changeKind, colorOf, exportDue, findPath, freeColor, earnKind, generateRecurring, joinTwins, newerRecords, packRecords, pendingReminders, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 import { duePayments, dueValues, heldAt, run } from './money.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
@@ -131,9 +131,9 @@ export const interestIn = () => view().classify([INTEREST]);
 export const assets = () => memo('asset', () => all('asset'));
 export const moves = () => memo('move', () => all('move'));
 // 預金・現金は、この日の0円から数える（本人の決定）。以前の setting-start は使わない
-export const START = { date: '2015-03-01', at: 0, cash: 0, advance: 0 };
+export const START = { date: '2015-03-01', at: 0, cash: 0 };
 export const start = () => START;
-const ledger = () => ({ start: start(), txs: txs(), incomes: incomes(), assets: assets(), moves: moves() });
+const ledger = () => ({ start: start(), txs: txs(), incomes: incomes(), assets: assets(), moves: moves(), lent: setting('lentCash') === true });
 // その日の終わりの、預金・現金・資産・借金と、使い始めてからそこまでの動き
 export const money = (date) => memo(`money-${date}`, () => run(ledger(), date));
 export const valuesDue = () => memo(`due-${today()}`, () => dueValues(ledger(), today()));
@@ -200,9 +200,12 @@ async function change(raw) {
 // 記録ごとに移し先を選んだものだけは、記録のタグを付け替える。picks: 記録のID → [大, 中, 小カテゴリ]
 const retag = (picks = new Map()) => [...picks].filter(([id]) => live(id)).map(([id, path]) => { const { data } = recs.get(id); return { id, kind: recs.get(id).kind, data: { ...data, tags: [...path.filter(Boolean), ...view().marksOf(data.tags).own] } }; });
 // これまでの出張の記録に「立替払い」を付ける、1度だけの操作。済んだ印も一緒に書くので、受け渡したあとの端末でも繰り返さない
-const ONCE = 'setting-refundOnce', MADE_BEFORE = Date.parse('2026-12-28T06:00:00+09:00');
-export const refundTargets = () => (live(ONCE) ? [] : txs().filter((t) => !t.refund && refundByDefault(t) && (t.createdAt || 0) < MADE_BEFORE));
-export const markRefunds = (ids) => change([...ids.filter(live).map((id) => ({ id, kind: 'tx', data: { ...recs.get(id).data, refund: 'wait' } })), { id: ONCE, kind: 'setting', data: { value: true } }]);
+// 参加費は、あとから対象に加えたので、別の印で覚える
+const TRIPS = [{ once: 'setting-refundOnce', ids: ['k10-1', 'k10-2'], before: Date.parse('2026-12-28T06:00:00+09:00') }, { once: 'setting-refundFee', ids: ['k10-3'], before: Date.parse('2026-12-28T16:45:00+09:00') }];
+const tripsLeft = () => TRIPS.filter((x) => !live(x.once));
+export const refundTargets = () => { const left = tripsLeft(); return left.length ? txs().filter((t) => !t.refund && left.some((x) => x.ids.includes(t.genreId) && (t.createdAt || 0) < x.before)) : []; };
+export const refundNames = () => [...new Set(refundTargets().map((t) => t.genreId))].sort().map((id) => node(id)?.name).join('と');
+export const markRefunds = (ids) => change([...ids.filter(live).map((id) => ({ id, kind: 'tx', data: { ...recs.get(id).data, refund: 'wait' } })), ...tripsLeft().map((x) => ({ id: x.once, kind: 'setting', data: { value: true } }))]);
 // これまでのガソリン（k08-7）の記録を、小カテゴリの「車」と「バイク」に分ける。決められない記録が残っている間は続けられる
 const FUEL = 'setting-fuelOnce', fuelDone = { id: FUEL, kind: 'setting', data: { value: true } };
 const named = (list, name) => list.find((x) => x.name === name);
