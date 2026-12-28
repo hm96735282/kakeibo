@@ -92,6 +92,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .btns{display:flex;gap:10px;flex-wrap:wrap}
 .field{display:grid;grid-template-columns:5.6em 1fr;align-items:center;gap:8px;min-height:50px;border-top:1px solid var(--line)}
 .field>span:first-child{color:var(--ink2);font-size:.9rem}
+.dt{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line)}.dt>.field{flex:1;min-width:0;border-top:0}.dt>button{display:none;flex:none;height:36px;padding:0 12px;border:0;border-radius:18px;background:var(--sunken);color:var(--accent);font-size:.85rem;font-weight:600}.dt.off>button{display:block}.dt.off input{color:var(--warn);font-weight:600}
 .field input:not([type=checkbox]),.field select{width:100%;min-width:0;height:44px;border:0;background:transparent;padding:0;border-radius:6px;font-size:16px;text-align:left}
 .field textarea{display:block;width:100%;min-width:0;margin:12px 0;border:0;background:transparent;padding:0;border-radius:6px;font-size:16px;line-height:1.5;resize:none;overflow:hidden}
 .field input::-webkit-date-and-time-value{text-align:left}

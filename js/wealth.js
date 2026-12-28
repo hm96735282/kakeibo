@@ -17,7 +17,7 @@ const FORMS = ['定期預金', '債券', '人に貸したお金', 'そのほか'
 const BIG = ['borrow', 'repay', 'pay', 'lend', 'back', 'buy', 'sell', 'refund'];
 
 export function wealth(x) {
-  const { ui, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, catPicker, amountBox, padKeys, touch } = x;
+  const { ui, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, inputDate, dateInput, catPicker, amountBox, padKeys, touch } = x;
   const form = () => x.form();
   // 名目は、同じ支払元・同じカテゴリの収入を区別するための、自由な文字
   const abouts = () => [...new Set([...S.incomes()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((t) => t.about).filter(Boolean))].slice(0, 50);
@@ -215,7 +215,7 @@ export function wealth(x) {
   const kindSeg = (cur) => h`<div class="seg" role="group" style="margin-top:4px">${[['tx', '支出'], ['income', '収入']].map(([v, l]) => h`<button data-a="kind" data-v="${v}" aria-pressed="${String(v === cur)}">${l}</button>`)}</div>`;
   const money = (f, k, l, sub = '', ph = '') => h`<label class="field money"><span>${l}${sub && h`<small>${sub}</small>`}</span><input data-f="${k}" data-live value="${f[k] ?? ''}" inputmode="numeric" placeholder="${ph}" autocomplete="off" aria-label="${l}"></label>`;
   const pick = (f, k, opts) => h`<div class="seg" role="group" style="margin:12px 0">${opts.map(([v, l]) => h`<button data-a="mv-set" data-k="${k}" data-v="${v}" aria-pressed="${String((f[k] || '') === v)}">${l}</button>`)}</div>`;
-  const dateField = (f, k = 'date', l = '日付') => field(l, h`<input type="date" data-f="${k}" data-live value="${f[k] || ''}">`);
+  const dateField = (f, k = 'date', l = '日付') => k === 'date' ? dateInput(f, l) : field(l, h`<input type="date" data-f="${k}" data-live value="${f[k] || ''}">`);
   const note = (t) => h`<p class="sub" style="margin-top:14px">${t}</p>`;
   const out = (f) => h`<div id="out">${live(f)}</div>`;
   const total = (l, v, s = '') => h`<div class="sumline"><span><b>${l}</b>${s && h`<small>${s}</small>`}</span><b class="num">${v}</b></div>`;
@@ -485,7 +485,7 @@ export function wealth(x) {
   // ---------- 操作 ----------
   const text = (v) => (v === null || v === undefined ? '' : typeof v === 'number' ? v.toLocaleString('ja-JP') : String(v));
   // 借りた・返したは、支出や収入と同じ金額の欄（expr）を使う
-  const blank = (mt, o = {}) => ({ kind: 'mv', mt, amount: '', date: today(), name: '', day: today().slice(8).replace(/^0/, ''), form: FORMS[0], part: '', opening: '', acct: '', assetId: FROM[mt] && !o.assetId ? open(FROM[mt])[0]?.id : undefined, ...(BIG.includes(mt) && { expr: String(num(o.amount) ?? ''), pad: touch && !o.id && !o.expr && num(o.amount) === null }), ...o });
+  const blank = (mt, o = {}) => ({ kind: 'mv', mt, amount: '', date: inputDate(), name: '', day: today().slice(8).replace(/^0/, ''), form: FORMS[0], part: '', opening: '', acct: '', assetId: FROM[mt] && !o.assetId ? open(FROM[mt])[0]?.id : undefined, ...(BIG.includes(mt) && { expr: String(num(o.amount) ?? ''), pad: touch && !o.id && !o.expr && num(o.amount) === null }), ...o });
   const detail = (of) => (d) => openSheet({ kind: 'detail', of, id: d.id });
   // その年末に持っていた銘柄と、入力済みの時価。数は、前に入れたものがあれば先に入れておく
   function valueRows(year, moves = S.moves()) {
@@ -506,9 +506,9 @@ export function wealth(x) {
     for (let y = last; y >= Number(S.start().date.slice(0, 4)); y--) if (S.held(y).length) out.push(y);
     return out;
   }
-  const incomeForm = (o = {}) => ({ kind: 'income', ...(S.node('n01-1') ? { categoryId: S.node('n01-1').path[0], genreId: S.node('n01-1').path[1] || null } : {}), subId: null, expr: '', date: today(), memo: '', pad: touch && !o.expr, ...o });
+  const incomeForm = (o = {}) => ({ kind: 'income', ...(S.node('n01-1') ? { categoryId: S.node('n01-1').path[0], genreId: S.node('n01-1').path[1] || null } : {}), subId: null, expr: '', date: inputDate(), memo: '', pad: touch && !o.expr, ...o });
   // 支出と収入、借入と返済を切り替えても、入れた金額と日付は残す
-  const keep = () => { const f = form(); return { date: f?.date && L.isDate(f.date) ? f.date : today(), expr: f?.expr || '', memo: f?.memo || '' }; };
+  const keep = () => { const f = form(); return { date: f?.date && L.isDate(f.date) ? f.date : inputDate(), expr: f?.expr || '', memo: f?.memo || '' }; };
   // 「奨学金 › 貸与型」を選んだら、借入の入力に変える。同じ借入元の奨学金がもうあれば、そこへの追加にする
   function toLoan() {
     const f = form(); if (f.id) return toast('保存した収入は、借入に変えられません。削除して、入力し直してください');

@@ -655,7 +655,7 @@ const kidRows = (f, level) => h`<h2 style="margin:18px 0 4px">${LEVEL[level]}</h
 const tripNow = (f) => { const left = S.tripTargets(); return left.find((t) => t.id === f.at) || left.find((t) => !f.skip.has(t.id)); };
 const sheets = {
   tx(f) {
-    return shell(f.title || (f.id ? '記録を編集' : '入力'), h`${f.id || f.newId ? '' : W.kindSeg('tx')}${amountBox(f)}${field('日付', h`<input type="date" data-f="date" value="${f.date}" required>`)}${W.splitPick(f)}${common(f)}${taxBack(f)}
+    return shell(f.title || (f.id ? '記録を編集' : '入力'), h`${f.id || f.newId ? '' : W.kindSeg('tx')}${amountBox(f)}${dateInput(f)}${W.splitPick(f)}${common(f)}${taxBack(f)}
       ${field('メモ', memoInput(f.memo))}`,
     f.pad ? padKeys() : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="del-tx">削除</button><button class="btn" data-a="dup-tx">複製</button>` : f.newId ? '' : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`);
   },
@@ -753,7 +753,14 @@ const sheets = {
 // カテゴリを使っている記録と繰り返しの数
 const uses = (id) => { const k = KEYS[S.node(id).path.length]; return [...S.txs(), ...S.incomes(), ...S.recurring(), ...S.reminders()].filter((t) => t[k] === id).length; };
 const confirmSheet = (title, text, yes, fn) => openSheet({ kind: 'confirm', title, text, yes, fn });
-const blankTx = (o = {}) => ({ kind: 'tx', type: 'payment', expr: '', date: today(), categoryId: null, genreId: null, subId: null, own: [], off: [], place: '', item: '', memo: '', excluded: false, refund: '', pad: touch, ...o });
+// 新しい入力の最初の日付。直前に入力した記録の日付から始める。保存はしないので、開き直した1回目は今日になる
+let lastDate = '';
+const inputDate = () => lastDate || today();
+const entered = (f) => { if (!f.id && L.isDate(f.date)) lastDate = f.date; };
+// 新しい入力の日付の欄。今日でないときは色を変え、今日に戻すボタンを出す
+const notToday = (f) => (L.isDate(f.date) && f.date !== today() ? 'off' : '');
+const dateInput = (f, label = '日付') => (f.id || f.newId ? field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`) : h`<div class="dt ${notToday(f)}">${field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`)}<button data-a="date-today">今日に戻す</button></div>`);
+const blankTx = (o = {}) => ({ kind: 'tx', type: 'payment', expr: '', date: inputDate(), categoryId: null, genreId: null, subId: null, own: [], off: [], place: '', item: '', memo: '', excluded: false, refund: '', pad: touch, ...o });
 // 出張の交通費・宿泊費・参加費は、新しく付けるときだけ、はじめから「立替払い」にする。区分を手で変えたあとは触らない
 function autoRefund(f) {
   if (f.kind !== 'tx' || f.id || f.refundSet) return;
@@ -799,7 +806,7 @@ async function saveCat(f) {
 async function submit(next) {
   const f = form;
   if (f.kind === 'shift') return actions['shift-do']();
-  if (W.submits[f.kind]) { if (!await W.submits[f.kind](f)) return; if (next) actions.kind({ v: 'income' }); else closeSheet(); render(true); return; }
+  if (W.submits[f.kind]) { if (!await W.submits[f.kind](f)) return; if (f.kind === 'income' || f.kind === 'mv') entered(f); if (next) { f.expr = f.memo = ''; actions.kind({ v: 'income' }); } else closeSheet(); render(true); return; }
   if (f.kind === 'tx' || f.kind === 'rec') {
     const amount = L.calc(f.expr);
     if (amount === null) return toast(f.expr ? '金額の式を読み取れません' : '金額を入力してください');
@@ -813,6 +820,7 @@ async function submit(next) {
       if (paid.length && amount < paid.reduce((n, m) => n + m.amount, 0)) return toast('すでに払った額より少なくはできません');
       if (paid.some((m) => m.date < f.date)) return toast('支払いの記録より後の日付にはできません');
       await S.save('tx', { ...base, id: f.id || f.newId, date: f.date, excluded: !!f.excluded, ...(f.refund ? { refund: f.refund } : f.flow ? { flow: true } : f.due && { due: true }), createdAt: f.createdAt || Date.now(), ...(f.recurringId && { recurringId: f.recurringId }), ...(f.incomeId && { incomeId: f.incomeId }), ...(f.importId && { importId: f.importId }) });
+      entered(f);
       if (!f.id && !f.newId) { ui.period = L.periodOf(f.date); ui.year = L.yearOf(ui.period, firstMonth()); }
       toast(`${yen(amount)}を${f.id ? '更新' : '記録'}しました`);
       if (next) { openSheet(blankTx({ date: f.date, place: f.place, categoryId: f.categoryId })); render(); return; }
@@ -959,7 +967,8 @@ const actions = {
     const go = async () => { closeSheet(); await S.remove(ids); render(true); toast('削除しました', { label: '元に戻す', fn: async () => { await S.restoreDeleted(ids); render(true); } }); };
     if (pays.length) confirmSheet('この支出を削除しますか？', `この支出の支払いなどの記録${pays.length}件と、その手数料も消えます。`, '削除する', go); else return go();
   },
-  'dup-tx': () => { const { id, createdAt, recurringId, importId, incomeId, refundSet, ...o } = form; openSheet({ ...o, refundSet: !!o.refund, date: today() }); toast('複製しました。内容を確認して保存してください'); },
+  'date-today': () => { form.date = today(); drawSheet(); },
+  'dup-tx': () => { const { id, createdAt, recurringId, importId, incomeId, refundSet, ...o } = form; openSheet({ ...o, refundSet: !!o.refund, date: inputDate() }); toast('複製しました。内容を確認して保存してください'); },
   // カテゴリ
   'mk-toggle': (d) => {
     const f = form, g = S.groups().find((x) => x.id === d.id);
@@ -1063,7 +1072,7 @@ const actions = {
   },
   'td-undo': async () => { const { fn } = ui.tidy.undo; ui.tidy.undo = null; await fn(); render(true); toast('元に戻しました'); },
 };
-const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, blankTx, catPicker, txRow, amountBox, padKeys, touch, editTx: (id) => actions.edit({ id }) });
+const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, blankTx, inputDate, dateInput, catPicker, txRow, amountBox, padKeys, touch, editTx: (id) => actions.edit({ id }) });
 const B = bank({ ui, head, option, toast, render }, W);
 for (const M of [W, B]) { Object.assign(views, M.views); Object.assign(sheets, M.sheets); Object.assign(actions, M.actions); }
 actions.side = (d) => { Object.assign(ui, { side: d.v, anCat: null, anGenre: null, trendCat: '', trendMark: '', anPayer: '', anAbout: '' }); render(true); };
@@ -1081,6 +1090,7 @@ sheet.addEventListener('input', (e) => {
   form[k] = el.type === 'checkbox' ? el.checked : form.kind === 'when' ? Number(el.value) : el.value;
   W.input(el);
   if (k === 'memo') fitMemo();
+  if (k === 'date') el.closest('.dt')?.classList.toggle('off', !!notToday(form));
   if (k === 'expr') $('#calc').textContent = calcText(form);
   if (k === 'pickCat') form.pickGenre = form.pickSub = '';
   if (k === 'pickGenre') form.pickSub = '';
