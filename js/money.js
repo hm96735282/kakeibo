@@ -38,7 +38,7 @@ const byTime = (a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.at
 
 // until までの動きを順にたどり、残高と、動きの一覧（log）を返す
 export function run({ start, txs = [], incomes = [], assets = [], moves = [], lent = false }, until) {
-  const s = { cash: start?.cash || 0, lent: 0, items: new Map() }, log = [];
+  const s = { cash: start?.cash || 0, lent: 0, gone: 0, items: new Map() }, log = [];
   if (!start || until < start.date) return { ...s, started: false, log, ...totals(s) };
   const from = { date: start.date, at: start.at };
   const items = new Map(assets.map((a) => [a.id, a]));
@@ -56,6 +56,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
     if (a?.type === 'deposit') e.form = a.form;
     if (kind === 'tx' && r.due) { e.exp = r.amount; s.items.set(r.id, { id: r.id, type: 'due', left: r.amount }); }
     else if (kind === 'tx') { if (!r.refund) { e.cash = -r.amount; e.exp = r.amount; } else if (lent) { e.cash = -r.amount; s.lent += r.amount; } }
+    else if (kind === 'income' && r.gift) { s.gone += r.amount; continue; } // 設定で含めない仕送り。なかったものとし、除いた合計だけを残す
     else if (kind === 'income') { e.cash = e.inc = r.amount; }
     else if (kind === 'refund') continue; // 以前の画面で入れた「立替の戻り」。立替払いを数えないので、戻りも数えない
     else if (kind === 'open') {
@@ -65,7 +66,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
         const sign = r.type === 'debt' ? 1 : -1;
         if (r.opening) e.open = -sign * r.amount; else e.cash = sign * r.amount;
       }
-    } else if (kind === 'set') { e.cash = e.adj = r.amount - s.cash; }
+    } else if (kind === 'set') { e.cash = e.adj = r.amount - s.gone - s.cash; }
     else if (kind === 'pay' || kind === 'waive') {
       if (!it) continue;
       const off = Math.min(r.amount, it.left); it.left -= off;

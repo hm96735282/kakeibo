@@ -130,7 +130,7 @@ export const incomes = () => memo('income', () => all('income').map((t) => { con
 // 仕送りのカテゴリ。用意したものか、自分で作った同じ名前の大カテゴリ。なければ undefined
 export const giftNode = () => node(GIFT_ID) || node(earns().find((c) => nameKey(c.name) === '仕送り')?.id);
 export const isGift = (t) => { const id = giftNode()?.id; return !!id && [t.categoryId, t.genreId, t.subId].includes(id); };
-// 仕送りを収入に含めない設定か。含めないときは、実収入に入れない記録（flow）として読み、預金・現金と純資産は変えない。記録そのものは書き換えない
+// 仕送りを含めない設定か。含めないときは gift を付けて読み、収支にも、預金・現金と純資産にも入れない（money.js の run）。記録そのものは書き換えない
 export const giftOut = () => setting('giftOut') === true;
 export const interestIn = () => view().classify([INTEREST]);
 export const assets = () => memo('asset', () => all('asset'));
