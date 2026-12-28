@@ -9,8 +9,8 @@
 //           戻った { type: 'back', assetId, amount, part }     買った { type: 'buy', assetId, amount }
 //           売った { type: 'sell', assetId, amount, tax, held, sold }（held と sold は一部だけのとき）
 //           時価   { type: 'value', assetId, amount, rate }    合わせた { type: 'set', amount: 実際の額 }
-// start: { date, at, cash, advance }  使い始めた日と、そのときの「ふだんのお金」と、会社から戻っていない立替
-// opening の付いた資産・借金は、前からあったもの。登録しても、ふだんのお金は動かない
+// start: { date, at, cash, advance }  使い始めた日と、そのときの「預金・現金」と、会社から戻っていない立替
+// opening の付いた資産・借金は、前からあったもの。登録しても、預金・現金は動かない
 import { addMonths, dueDates, periodRange } from './lib.js';
 
 export const RATE = 20.315; // 上場株式などの利益と配当にかかる税率（%）。所得税など15.315%と住民税5%
@@ -38,10 +38,11 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [] }, 
   ].filter((e) => e.date <= until && byTime(e, from) >= 0).sort(byTime);
   const stock = (id) => { if (!s.items.has(id)) s.items.set(id, { id, type: 'stock', cost: 0, book: 0 }); return s.items.get(id); };
   for (const { kind, date, r } of events) {
-    // cash: ふだんのお金の増減, inc・exp: 収入と支出, adv: 立替中の増減, gain: 損益, adj: 合わせた分, open: あとから登録した分
+    // cash: 預金・現金の増減, inc・exp: 収入と支出, adv: 立替中の増減, gain: 損益, adj: 合わせた分, open: あとから登録した分
     const e = { date, kind, r, cash: 0, inc: 0, exp: 0, adv: 0, gain: 0, adj: 0, open: 0 }, a = items.get(r.assetId), it = s.items.get(r.assetId);
-    if (kind === 'tx') { e.cash = -r.amount; e.exp = r.amount; if (r.refund) e.adv = r.amount; }
-    else if (kind === 'income') { e.cash = e.inc = r.amount; if (r.type === 'refund') e.adv = -Math.min(Math.max(0, s.advance), r.amount); }
+    if (kind === 'tx') { e.cash = -r.amount; if (r.refund) e.adv = r.amount; else e.exp = r.amount; } // 払い戻しありは、支出ではなく立替中の資産
+    else if (kind === 'income') { e.cash = e.inc = r.amount; }
+    else if (kind === 'refund') { const back = Math.min(Math.max(0, s.advance), r.amount); e.cash = r.amount; e.adv = -back; e.adj = r.amount - back; } // 立替中より多く戻った分は、記録し忘れとみなす
     else if (kind === 'open') {
       if (r.type === 'stock') { Object.assign(stock(r.id), { cost: r.opening.cost, book: r.opening.book }); e.open = r.opening.book; }
       else {
@@ -77,7 +78,7 @@ function totals(s) {
   const deposit = of('deposit'), stock = of('stock'), debt = of('debt'), assets = s.cash + s.advance + deposit + stock;
   return { deposit, stock, debt, assets, net: assets - debt };
 }
-// 期間の中の合計。純資産の増減 = 収入 − 支出 + 立替中の増減 + 損益 + 合わせた分 + あとから登録した分
+// 期間の中の合計。純資産の増減 = 収入 − 支出 + 損益 + 合わせた分 + あとから登録した分
 export function sums(log, start, end) {
   const t = { cash: 0, inc: 0, exp: 0, adv: 0, gain: 0, adj: 0, open: 0 };
   for (const e of log) if (e.date >= start && e.date <= end) for (const k of Object.keys(t)) t[k] += e[k];
@@ -86,7 +87,7 @@ export function sums(log, start, end) {
 
 // 毎月の返済のうち、まだ記録していない分。IDは借金と日付から決め、どちらの端末で作っても1つになる
 export function duePayments(data, exists, until) {
-  const out = [];
+  const out = []; data = { ...data, txs: [], incomes: [] }; // 残りの計算に、支出と収入は要らない
   for (const a of data.assets) {
     if (a.type !== 'debt' || !a.monthly || !data.start) continue;
     for (const date of dueDates({ freq: 'monthly', day: a.day, start: a.payFrom || a.date, active: true }, until)) {
@@ -109,14 +110,17 @@ export function nextPayment(a, left, today) {
 }
 // 年末の時価がまだ入っていない年と銘柄。古い年から順に入れる
 export const valueId = (assetId, year) => `val-${assetId}-${year}`;
+// これより前の年の時価は知らせない。入れたいときは入力画面で年を選ぶ
+const VALUE_FROM = 2026;
 export function dueValues(data, today) {
   if (!data.start) return null;
+  data = { ...data, txs: [], incomes: [] };
   const has = new Set(data.moves.filter((m) => m.type === 'value').map((m) => `${m.assetId}-${m.date.slice(0, 4)}`));
-  for (let y = Number(data.start.date.slice(0, 4)); `${y + 1}-02-01` <= today; y++) { // 証券会社の書類が届く、翌年の2月から
+  for (let y = Math.max(VALUE_FROM, Number(data.start.date.slice(0, 4))); `${y + 1}-02-01` <= today; y++) { // 証券会社の書類が届く、翌年の2月から
     const list = heldAt(data, y).filter((x) => !has.has(`${x.id}-${y}`));
     if (list.length) return { year: y, ids: list.map((x) => x.id) };
   }
   return null;
 }
 // その年の12月31日に持っていた株式と、時価に直す前の帳簿の額
-export const heldAt = (data, year) => [...run({ ...data, moves: data.moves.filter((m) => !(m.type === 'value' && m.date === `${year}-12-31`)) }, `${year}-12-31`).items.values()].filter((x) => x.type === 'stock' && (x.cost > 0 || x.book > 0));
+export const heldAt = (data, year) => [...run({ ...data, txs: [], incomes: [], moves: data.moves.filter((m) => !(m.type === 'value' && m.date === `${year}-12-31`)) }, `${year}-12-31`).items.values()].filter((x) => x.type === 'stock' && (x.cost > 0 || x.book > 0));

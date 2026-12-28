@@ -96,6 +96,7 @@ export function upgrade(records) {
   const parent = new Map(records.filter((r) => r.kind === 'category').flatMap((r) => (r.data.genres || []).map((g) => [g.id, r.id])));
   return records.flatMap((r) => {
     if (unused(r)) return [];
+    if (r.kind === 'income' && r.data.type === 'refund') return [{ ...r, kind: 'move' }];
     if ('fromAccountId' in r.data || 'toAccountId' in r.data) { const { fromAccountId, toAccountId, ...data } = r.data; r = { ...r, data }; }
     if (!isOldForm(r)) return [r];
     if (r.kind === 'category') {
@@ -280,15 +281,15 @@ export function pendingReminders(list, done, now) {
 }
 
 // ---------- MacとiPhoneの受け渡しファイル ----------
-const KINDS = ['tx', 'tag', 'account', 'category', 'budget', 'recurring', 'reminder', 'setting', 'income', 'asset', 'move'];
-// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=払い戻しあり。以前の done=済みも、払い戻しありとして読む）。版7から毎月の入力のリマインド。版8から収入（income）と、資産・借金（asset）とその動き（move）。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
-export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 8, from, createdAt,
+const KINDS = ['tx', 'tag', 'account', 'category', 'budget', 'recurring', 'reminder', 'setting', 'income', 'source', 'asset', 'move'];
+// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=払い戻しあり。以前の done=済みも、払い戻しありとして読む）。版7から毎月の入力のリマインド。版8から収入（income）と、資産・借金（asset）とその動き（move）。版9から、立替の払い戻しを収入ではなく動き（move の refund）にし、自分で足した収入の種類（source）を持つ。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
+export const packRecords = (records, from, createdAt = Date.now()) => JSON.stringify({ app: 'kakeibo', version: 9, from, createdAt,
   records: records.map(({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted })) });
 export function unpackRecords(text) {
   let j;
   try { j = JSON.parse(text); } catch { j = null; }
   if (j?.app !== 'kakeibo' || !Array.isArray(j.records)) throw new Error('家計簿の受け渡しファイルではありません');
-  if (![1, 2, 3, 4, 5, 6, 7, 8].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(j.version)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
   const ok = (r) => r && typeof r.id === 'string' && r.id && r.id.length <= 200 && KINDS.includes(r.kind) && r.data && typeof r.data === 'object' && !Array.isArray(r.data)
     && Number.isSafeInteger(r.updatedAt) && r.updatedAt >= 0;
   if (!j.records.every(ok)) throw new Error('ファイルの内容が壊れています。もう一度送ってください');

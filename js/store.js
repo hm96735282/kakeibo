@@ -122,11 +122,14 @@ export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r 
 
 // ---------- 収入と、資産・借金 ----------
 export const incomes = () => memo('income', () => all('income'));
+export const sources = () => memo('source', () => all('source').sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)));
 export const assets = () => memo('asset', () => all('asset'));
 export const moves = () => memo('move', () => all('move'));
-export const start = () => setting('start', null);
+// 預金・現金は、この日の0円から数える（本人の決定）。以前の setting-start は使わない
+export const START = { date: '2015-03-01', at: 0, cash: 0, advance: 0 };
+export const start = () => START;
 const ledger = () => ({ start: start(), txs: txs(), incomes: incomes(), assets: assets(), moves: moves() });
-// その日の終わりの、ふだんのお金・資産・借金と、使い始めてからそこまでの動き
+// その日の終わりの、預金・現金・資産・借金と、使い始めてからそこまでの動き
 export const money = (date) => memo(`money-${date}`, () => run(ledger(), date));
 export const valuesDue = () => memo(`due-${today()}`, () => dueValues(ledger(), today()));
 export const held = (year) => heldAt(ledger(), year);
