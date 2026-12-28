@@ -9,7 +9,7 @@
 //           返した { type: 'repay', assetId, amount, left: 返したあとの残り（指定したときだけ） }
 //           戻った { type: 'back', assetId, amount, part }     買った { type: 'buy', assetId, amount }
 //           売った { type: 'sell', assetId, amount, tax, held, sold }（held と sold は一部だけのとき）
-//           時価   { type: 'value', assetId, amount, rate }    合わせた { type: 'set', amount: 実際の額 }（以前の画面で入れたものだけ。口座の残高は入力しない）
+//           時価   { type: 'value', assetId, amount, rate }（預けたお金や債券では、年末の額。rate なし）    合わせた { type: 'set', amount: 実際の額 }（以前の画面で入れたものだけ。口座の残高は入力しない）
 // start: { date, at, cash }  使い始めた日と、そのときの「預金・現金」
 // 立替払い（refund の付いた支出）は、同じ額があとで戻るものとみなし、支出にも預金・現金にも数えない。戻った分は記録しない。
 // lent: true なら（設定で「含める」を選んだとき）預金・現金から引き、同じ額を立替払いの合計（s.lent）に入れる。純資産はどちらでも変わらない
@@ -75,6 +75,9 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
     else if (kind === 'sell') {
       const x = stock(r.assetId), q = r.held ? Math.min(1, r.sold / r.held) : 1, book = Math.round(x.book * q), net = r.amount - (r.tax || 0);
       e.cash = net; e.gain = net - book; e.book = book; x.book -= book; x.cost -= Math.round(x.cost * q); if (x.price) x.price = null;
+    } else if (kind === 'value' && a.type === 'deposit') { // 預けたお金や債券の、年末の額。預金・現金は動かず、差は損益になる
+      if (!it?.left) continue;
+      e.gain = r.amount - it.left; e.was = it.left; e.book = it.left = r.amount;
     } else if (kind === 'value') {
       const x = stock(r.assetId); if (!x.cost && !x.book) continue;
       const tax = taxOn(a.acct, r.amount - x.cost, r.rate), book = r.amount - tax;

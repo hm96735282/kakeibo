@@ -210,7 +210,7 @@ const views = {
       ${item('recurring', 'repeat', '繰り返し', '家賃などの自動記録と、毎月の入力のリマインド')}${item('categories', 'tag', 'カテゴリ', '支出と収入の、大・中・小カテゴリの編集')}${item('marks', 'tag', '集計タグ', 'カテゴリとは別に、横断して集計する')}</div></section>
       <section class="card"><div class="rows"><label class="row"><span class="ico svg">${icon('cal')}</span><span class="mid"><span class="t">年の区切り</span><span class="s">分析の年の範囲</span></span><select class="inp" style="width:auto" data-i="yearType">${[['calendar', '暦年（1月〜12月）'], ['fiscal', '年度（4月〜翌3月）']].map(([v, l]) => h`<option value="${v}" ${(firstMonth() === 4) === (v === 'fiscal') && 'selected'}>${l}</option>`)}</select></label></div></section>
       <section class="card"><h2>立替払いの数え方</h2><p class="sub" style="margin:6px 0 12px">立替払いを「現金収支」と「預金・現金」に含めるかどうかを選びます。「実収支」には、どちらでも含めません。</p><div class="seg" role="group" aria-label="立替払いの数え方" style="margin-bottom:10px">${[['', '含めない'], ['1', '含める']].map(([v, l]) => h`<button data-a="lent-cash" data-v="${v}" aria-pressed="${String((S.setting('lentCash') === true) === !!v)}">${l}</button>`)}</div><p class="sub">${S.setting('lentCash') === true ? '立替払いも支出として合計やグラフに出し、預金・現金から引きます。戻った分は記録しないので、預金・現金は、立替払いの分だけ実際より少なくなっていきます。' : '同じ額があとで戻るものとみなし、合計は別に出します。'}記録は変わらないので、いつでも切り替えられます。</p></section>
-      <section class="card"><div class="rows">${item('bank', 'bank', '過去の収入を入れる', '通帳のCSVから取り込みます')}${item('bulk', 'flow', '資産・未払いをCSVで入れる', '株式の売買、年末の時価、定期預金、未払いをまとめて入れます')}${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
+      <section class="card"><div class="rows">${item('bank', 'bank', '過去の収入を入れる', '通帳のCSVから取り込みます')}${item('bulk', 'flow', '資産・未払いをCSVで入れる', '株式、定期預金、債券、貸したお金、未払い、借金の、最初の額と年末ごとの額')}${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
       <section class="card"><div class="rows">${item('transfer', 'swap', '保存と受け渡し', `ファイルへの保存・読み込みと、${S.isMac ? 'iPhone' : 'Mac'}との受け渡し`)}</div></section>`;
   },
   marks() {
@@ -1124,7 +1124,7 @@ sheet.addEventListener('change', (e) => {
 });
 main.addEventListener('input', (e) => { if (e.target.dataset.i === 'q') { ui.q = e.target.value; ui.limit = 300; $('#hist').innerHTML = histBody(); }
   if (e.target.dataset.i === 'td-q') { ui.tidy.q = e.target.value; ui.tidy.max = 100; drawTidyRows(); }
-  if (e.target.dataset.i === 'td-paste') { ui.tidy.paste = e.target.value; } });
+  if (e.target.dataset.i === 'td-paste') { ui.tidy.paste = e.target.value; } if (e.target.dataset.i === 'bulk-paste') K.typed(e.target.value); });
 main.addEventListener('change', async (e) => {
   const el = e.target, k = el.dataset.i;
   if (k === 'inc') { ui[el.dataset.key] = el.value; ui.limit = 300; render(true); return; }

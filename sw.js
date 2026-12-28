@@ -1,7 +1,7 @@
 // オフラインでも開けるように、画面のファイルを端末に保存する。
-// f47ce65725ba と ["./", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "js/app.js", "js/bank.js", "js/bulk.js", "js/bulkview.js", "js/charts.js", "js/html.js", "js/lib.js", "js/money.js", "js/passbook.js", "js/store.js", "js/wealth.js", "manifest.webmanifest", "seed.json", "style.css"] は build.py が埋め込むので、ファイルを変えると自動で更新される。
-const CACHE = 'kakeibo-f47ce65725ba';
-const FILES = ["./", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "js/app.js", "js/bank.js", "js/bulk.js", "js/bulkview.js", "js/charts.js", "js/html.js", "js/lib.js", "js/money.js", "js/passbook.js", "js/store.js", "js/wealth.js", "manifest.webmanifest", "seed.json", "style.css"];
+// cf6dc63f48b7 と ["./", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "js/app.js", "js/bank.js", "js/bulk.js", "js/bulkview.js", "js/charts.js", "js/formemo.js", "js/html.js", "js/lib.js", "js/money.js", "js/passbook.js", "js/store.js", "js/wealth.js", "js/yearly.js", "manifest.webmanifest", "seed.json", "style.css"] は build.py が埋め込むので、ファイルを変えると自動で更新される。
+const CACHE = 'kakeibo-cf6dc63f48b7';
+const FILES = ["./", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "js/app.js", "js/bank.js", "js/bulk.js", "js/bulkview.js", "js/charts.js", "js/formemo.js", "js/html.js", "js/lib.js", "js/money.js", "js/passbook.js", "js/store.js", "js/wealth.js", "js/yearly.js", "manifest.webmanifest", "seed.json", "style.css"];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)
     .then((c) => c.addAll(FILES.map((u) => new Request(u, { cache: 'reload' }))))

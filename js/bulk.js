@@ -17,12 +17,13 @@ export const KINDS = {
   pay: { name: '未払い分の支払い', also: ['未払いの支払い'], need: ['date', 'name', 'amount'], may: ['part', 'tax', 'from', 'memo'], note: '名前は、未払いと同じにします。金額は、手数料も含めて払った額です。全部払ったときは、元の額を超えた分を手数料にします。一部だけのときの手数料は「税金・手数料」に入れます。', eg: { date: '2026/02/10', name: '国民年金 5月分', amount: '17000' } },
 };
 const FORMS = ['定期預金', '債券', '人に貸したお金', 'そのほか'], ACCT = { nisa: 'NISA', tokutei: '特定口座' };
-const INFO = '説明', EXAMPLE = '例';
+export const INFO = '説明', EXAMPLE = '例';
 
 // ---------- 書き出し ----------
 const quote = (v) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-const slash = (d) => (d || '').replace(/-/g, '/');
-const toText = (rows) => `\uFEFF${[COLS.map(([, l]) => l), ...rows.map((r) => COLS.map(([k]) => String(r[k] ?? '')))].map((r) => r.map(quote).join(',')).join('\r\n')}\r\n`;
+export const slash = (d) => (d || '').replace(/-/g, '/');
+export const csvText = (rows) => `\uFEFF${rows.map((r) => r.map((c) => quote(String(c ?? ''))).join(',')).join('\r\n')}\r\n`;
+const toText = (rows) => csvText([COLS.map(([, l]) => l), ...rows.map((r) => COLS.map(([k]) => r[k]))]);
 // 説明の行で、種類ごとに要る列を示し、記入例を続ける。どちらも、消さなくても読み込まない
 export const template = () => toText([
   ...Object.values(KINDS).map((k) => ({ ...Object.fromEntries(COLS.map(([c]) => [c, k.need.includes(c) ? '必須' : k.may.includes(c) ? '任意' : ''])), kind: `${INFO}: ${k.name}` })),
@@ -47,14 +48,19 @@ export function readDate(text) {
   const d = m && `${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`; return d && isDate(d) ? d : null;
 }
 const readNum = (text) => { const t = flat(text).replace(/[,¥\\円\s]/g, ''); return /^\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
-const readYen = (text) => { const n = readNum(text); return Number.isSafeInteger(n) ? n : null; };
-const same = (a, b) => nameKey(a) === nameKey(b);
+export const readYen = (text) => { const n = readNum(text); return Number.isSafeInteger(n) ? n : null; };
+export const same = (a, b) => nameKey(a) === nameKey(b);
 const kindOf = (t) => Object.keys(KINDS).find((k) => [KINDS[k].name, ...KINDS[k].also].some((n) => same(n, t)));
 
+// 表に分け、見出しの行を探す
+export function table(text, heads) {
+  const body = text.replace(/^\uFEFF/, ''), first = body.split('\n', 12).find((l) => l.includes(heads[0]) && l.includes(heads.at(-1))) || '', sep = [',', '\t', ';'].find((s) => first.includes(s)) || ',', all = cells(body, sep);
+  const at = all.findIndex((r) => heads.every((n) => r.some((c) => same(c, n)))); if (at < 0) throw new Error(`見出しの行（${heads.join('、')}…）が見つかりません。ひな形を書き出して、その形に入れてください`);
+  return { all, at };
+}
 // 行ごとの内容（v）か、読めない理由（why）を返す。説明と記入例の行は数えるだけ
 export function parse(text) {
-  const body = text.replace(/^\uFEFF/, ''), first = body.split('\n', 12).find((l) => l.includes('種類') && l.includes('日付')) || '', sep = [',', '\t', ';'].find((s) => first.includes(s)) || ',', all = cells(body, sep);
-  const top = all.findIndex((r) => ['種類', '日付', '名前', '金額'].every((n) => r.some((c) => same(c, n)))); if (top < 0) throw new Error('見出しの行（種類、日付、名前、金額…）が見つかりません。ひな形を書き出して、その形に入れてください');
+  const { all, at: top } = table(text, ['種類', '日付', '名前', '金額']);
   const at = Object.fromEntries(COLS.map(([k, l]) => [k, all[top].findIndex((c) => same(c, l))])), rows = []; let skipped = 0;
   all.slice(top + 1).forEach((r, i) => {
     const raw = Object.fromEntries(COLS.map(([k]) => [k, at[k] < 0 ? '' : (r[at[k]] || '').trim()])), line = top + 2 + i;
@@ -102,7 +108,7 @@ function known(ctx) {
   }
   return out;
 }
-const catText = (c) => (Array.isArray(c) ? c.join(' > ') : c || '');
+export const catText = (c) => (Array.isArray(c) ? c.join(' > ') : c || '');
 // 行に書いてあって、今の記録と違う列。空の列は「変えない」とみなす。全部・一部だけは、空なら全部
 function diff(kind, v, was) {
   const { need, may } = KINDS[kind];
@@ -114,8 +120,8 @@ function diff(kind, v, was) {
   });
 }
 // CSVから入れた記録が、そのあと家計簿で直されていないか。入れたときの内容を csv に残しておき、比べる（家計簿で直すと csv は消える）
-const sig = (d) => JSON.stringify(['type', 'assetId', 'date', 'amount', 'name', 'form', 'due', 'part', 'tax', 'sold', 'held', 'item', 'memo', 'tags'].map((k) => d[k] ?? null));
-const signed = (d) => ({ ...d, csv: sig(d) });
+export const sig = (d) => JSON.stringify(['type', 'assetId', 'date', 'amount', 'name', 'form', 'due', 'part', 'tax', 'sold', 'held', 'item', 'memo', 'tags'].map((k) => d[k] ?? null));
+export const signed = (d) => ({ ...d, csv: sig(d) });
 const spot = (kind, v) => `${kind}-${v.date}-${nameKey(v.name)}${kind === 'buy' || kind === 'sell' ? `-${v.acct || ''}` : ''}`;
 
 // 行ごとの扱いを決める。st: new 新しく入る / change 変える / same すでにある / check 本人が選ぶまで入れない / bad 入れられない
