@@ -12,19 +12,21 @@ export const KINDS = {
   tokutei: { name: '株式（特定口座）', also: ['特定口座', '投資信託（特定口座）'], type: 'stock', acct: 'tokutei', year: '時価', first: '買った額', end: '売った額（税引き前）', note: 'NISAと同じです。売ったときの税金は、税率から計算します。', eg: ['みほん電機', '2022/06/01', 80000, { 2022: 78000, 2023: 90000 }, '2024/08/20', 95000] },
   teiki: { name: '定期預金', also: [], type: 'deposit', form: '定期預金', up: 'value', down: 'back', year: '残高', first: '預けた額', end: '戻った額', note: '増えた分は利息、減った分は引き出しとみなします。', eg: ['みほん銀行の定期', '2023/04/01', 300000, { 2023: 300000, 2024: 300000 }, '2025/04/01', 300240] },
   bond: { name: '債券', also: ['債権'], type: 'deposit', form: '債券', up: 'value', down: 'value', year: '評価額', first: '買った額', end: '戻った額', note: '増えた分も減った分も、値動きとみなします。預金・現金は動きません。', eg: ['みほん国債', '2023/01/16', 100000, { 2023: 99500, 2024: 100200, 2025: 100400 }] },
-  lent: { name: '人に貸したお金', also: ['貸したお金'], type: 'deposit', form: '人に貸したお金', up: 'value', down: 'back', year: '残りの額', first: '貸した額', end: '最後に戻った額', note: '減った分は、戻ってきたとみなします。', eg: ['友人Aへ', '2023/05/10', 50000, { 2023: 30000 }, '2024/09/30', 30000, '', [['2023/10/31', 30000]]] },
-  other: { name: 'そのほかの資産', also: ['その他の資産', 'そのほか', 'その他'], type: 'deposit', form: 'そのほか', up: 'value', down: 'value', year: '評価額', first: '払った額', end: '戻った額', note: '債券と同じです。', eg: ['みほん会員権', '2021/04/01', 200000, { 2021: 200000, 2022: 180000, 2023: 180000, 2024: 170000, 2025: 170000 }] },
+  lent: { name: '貸付金', also: ['人に貸したお金', '貸したお金', '貸付'], type: 'deposit', form: '人に貸したお金', up: 'value', down: 'back', year: '残りの額', first: '貸した額', end: '最後に戻った額', note: '減った分は、戻ってきたとみなします。', eg: ['友人Aへ', '2023/05/10', 50000, { 2023: 30000 }, '2024/09/30', 30000, '', [['2023/10/31', 30000]]] },
+  // 前の版の種類。ひな形には出さず、すでに入っている記録を読み直すときだけ使う
+  other: { name: '前の「そのほか」', also: ['そのほかの資産', 'その他の資産', 'そのほか', 'その他'], old: true, type: 'deposit', form: 'そのほか', up: 'value', down: 'value', year: '評価額', first: '払った額', end: '戻った額', note: '債券と同じです。' },
   due: { name: '未払い', also: ['未払'], type: 'due', up: 'add', down: 'pay', year: 'まだ払っていない額', first: '未払いの額', end: '最後に払った額', note: '減った分は、払ったとみなします。増えた分は、未払いが増えたとみなします。カテゴリは、支出のカテゴリを「大 > 中 > 小」の形で書きます。', eg: ['国民年金 2022年度分', '2023/03/31', 199080, { 2023: 199080, 2024: 100000 }, '2025/02/28', 100900, '税金・社会保険料 > 社会保険料 > 国民年金保険料', [['2024/09/30', 100000]]] },
   debt: { name: '借金', also: ['借入'], type: 'debt', up: 'more', down: 'repay', year: '残りの額', first: '借りた額', end: '最後に返した額', note: '減った分は返済、増えた分は追加の借入とみなします。', eg: ['みほん銀行ローン', '2022/02/01', 240000, { 2022: 180000, 2023: 90000 }, '2024/11/30', 90000] },
 };
+export const USED = Object.values(KINDS).filter((k) => !k.old);
 export const YEARLY = ['種類', '名前', '最初の日', '最初の額'], TAIL = ['終わった日', '終わったときの額', 'カテゴリ', 'メモ'], GUESS = '年末の額から計算した分。日付は年末にしています';
 const PAIR = ['変わった日', '変わった後の額'];
 const KEYS = { kind: '種類', name: '名前', date: '最初の日', amount: '最初の額', endDate: '終わった日', endAmount: '終わったときの額', cat: 'カテゴリ', memo: 'メモ' }, FAR = '9999-12-31';
 const nice = (n) => `¥${n.toLocaleString()}`, yearsTo = (ctx) => { const a = Number(ctx.start.date.slice(0, 4)), z = Number(ctx.today.slice(0, 4)) - (ctx.today.endsWith('-12-31') ? 0 : 1); return Array.from({ length: z - a + 1 }, (_, i) => a + i); };
 const sheet = (ctx, rows) => { const ys = yearsTo(ctx), ns = Array.from({ length: Math.max(2, ...rows.map((r) => r.pairs?.length || 0)) }, (_, i) => i); return csvText([[...YEARLY, ...ys.map((y) => `${y}年末`), ...ns.flatMap((i) => PAIR.map((l) => `${l}${i + 1}`)), ...TAIL], ...rows.map((r) => [r.kind, r.name, r.date, r.amount, ...ys.map((y) => r.years?.[y] ?? r.each ?? ''), ...ns.flatMap((i) => (r.each ? ['日付が分かるときだけ', r.each] : r.pairs?.[i] || ['', ''])), r.endDate, r.endAmount, r.cat, r.memo])]); };
 export const template = (ctx) => sheet(ctx, [
-  ...Object.values(KINDS).map((k) => ({ kind: `${INFO}: ${k.name}`, name: '必須', date: '必須', amount: `必須（${k.first}）`, each: k.year, endDate: '終わったときだけ', endAmount: `終わったときだけ（${k.end}）`, cat: k.type === 'due' ? '必須' : '', memo: '任意' })),
-  ...Object.values(KINDS).map(({ name, eg }) => ({ kind: `${EXAMPLE}: ${name}`, name: eg[0], date: eg[1], amount: eg[2], years: eg[3], endDate: eg[4], endAmount: eg[5], cat: eg[6], pairs: eg[7] })),
+  ...USED.map((k) => ({ kind: `${INFO}: ${k.name}`, name: '必須', date: '必須', amount: `必須（${k.first}）`, each: k.year, endDate: '終わったときだけ', endAmount: `終わったときだけ（${k.end}）`, cat: k.type === 'due' ? '必須' : '', memo: '任意' })),
+  ...USED.map(({ name, eg }) => ({ kind: `${EXAMPLE}: ${name}`, name: eg[0], date: eg[1], amount: eg[2], years: eg[3], endDate: eg[4], endAmount: eg[5], cat: eg[6], pairs: eg[7] })),
 ]);
 
 // ---------- 読み取り ----------
@@ -67,6 +69,11 @@ function things(ctx) {
 const part = (id) => /:(first|y\d{4}|d\d{8}|end)\d*$/.exec(id)?.[1];
 const bare = (d) => { const { id, createdAt, csv, ...r } = d; return JSON.stringify(Object.entries(r).filter(([, x]) => x !== undefined && x !== null && x !== '').sort()); };
 
+// 前の版の「そのほかの資産」の行。同じ記録がもうあればそのまま読み、なければ本人に種類を選んでもらう
+export function askForm(row, ctx, form) {
+  if (row.kind !== 'other') return row; if (form) return { ...row, kind: Object.keys(KINDS).find((k) => KINDS[k].form === form), asked: form };
+  return things(ctx).some((t) => t.kind === 'other' && same(t.name, row.v.name)) ? row : { ...row, ask: true, why: [...(row.why || []), `「${row.raw.kind}」という種類はなくしました。下で選んでください`] };
+}
 // st は bulk.js の plan と同じ。1行が1つの資産なので、行ごとに、足す・変える・消す記録をまとめて決める
 export function plan(rows, ctx, picks = new Map()) {
   const own = things(ctx), pool = { asset: live(ctx.assets), move: live(ctx.moves), tx: live(ctx.txs) }, items = rows.map((r) => ({ ...r, st: r.why ? 'bad' : '' })), seen = new Map(), list = [];

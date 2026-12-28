@@ -65,8 +65,11 @@ const seg = (key, cur, opts) => h`<div class="seg" role="group">${opts.map(([v, 
 const groupName = (id) => S.groups().find((g) => g.id === id)?.name || '';
 // 立替払いの印。以前の「立替払い」と同じ refund: 'wait' のまま使うので、記録の書き換えはいらない
 const REFUND = { wait: '立替払い' };
+const FORMS = [...L.FORMS, L.OLD_FORM];
 // 履歴の絞り込みに使う、実支出・実収入のほかの区分。入力の区分と同じ分け方にする
-const SPLITS = { tx: { ...REFUND, repay: '借金の返済', lend: '定期預金・債権の預け入れ', buy: '株式の購入' }, income: { borrow: '借入', back: '定期預金・債権の引き出し', sell: '株式の売却' } }, PAID = { due: L.PAID.due, pay: L.PAID.pay }, splitName = (v) => SPLITS.tx[v] || PAID[v] || SPLITS.income[v];
+const SPLITS = { tx: { pay: L.PAY, repay: '借金返済', ...REFUND, ...Object.fromEntries(FORMS.map((f) => [f.out, f.outName])), buy: '株式購入' }, income: { borrow: '借入', ...Object.fromEntries(FORMS.map((f) => [f.back, f.backName])), sell: '株式売却' } }, PAID = { due: L.PAID.due }, splitName = (v) => SPLITS.tx[v] || PAID[v] || SPLITS.income[v];
+// 絞り込みの選択肢。前の「そのほか」は、その記録があるときだけ出し、件数を添える
+const splitList = (side) => Object.entries(SPLITS[side]).map(([v, l]) => { const n = v.startsWith('old') ? W.entries().filter((e) => e.split === v).length : -1; return [v, n < 0 ? l : `${l}（${n}件）`, n]; }).filter(([, , n]) => n);
 // 見方は2つ。どの画面でも同じものを使う
 //   現金収支（cash）: 預金・現金が動いた分。返済、預け入れなども支出に数え、未払いは数えない
 //   実収支（net）: 実収入と実支出。未払いも数え、返済などは数えない
@@ -78,8 +81,8 @@ const counted = (tx) => tx.filter(counts).map((t) => (t.entry ? { ...t, excluded
 const spent = (tx) => L.spent(counted(tx)), groupSum = (tx, key) => L.groupSum(counted(tx), key);
 const inName = () => (cashView() ? '収入' : '実収入'), outName = () => (cashView() ? '支出' : '実支出');
 // 現金収支で、実支出のカテゴリと並べて出すもの
-const FLOWS = Object.fromEntries([['x-lent', '立替払い', '🏢', 3], ['x-repay', '返済', '💳', 4], ['x-lend', '預け入れ', '🏦', 1], ['x-pay', L.PAID.pay, '⏳', 5], ['x-flow', '実支出に入れない記録', '🔁', 0], ['y-borrow', '借入', '💳', 4], ['y-back', '定期預金などの引き出し', '🏦', 1], ['y-flow', '実収入に入れない記録', '🔁', 0]].map(([id, name, icon, color]) => [id, { id, name, icon, color, genres: [], kids: [] }]));
-const flowId = (t) => (t.refund ? 'x-lent' : t.entry ? { repay: 'x-repay', pay: 'x-pay' }[t.type] || 'x-lend' : 'x-flow');
+const FLOWS = Object.fromEntries([['x-lent', '立替払い', '🏢', 3], ['x-repay', '借金返済', '💳', 4], ...FORMS.map((f) => [`x-${f.out}`, f.outName, f.icon, f.color]), ['x-pay', L.PAY, '⏳', 5], ['x-flow', '実支出に入れない記録', '🔁', 0], ['y-borrow', '借入', '💳', 4], ...FORMS.map((f) => [`y-${f.back}`, f.backName, f.icon, f.color]), ['y-flow', '実収入に入れない記録', '🔁', 0]].map(([id, name, icon, color]) => [id, { id, name, icon, color, genres: [], kids: [] }]));
+const flowId = (t) => (t.refund ? 'x-lent' : t.entry ? `x-${t.split}` : 'x-flow');
 const catOf = (id) => S.catMap().get(id) || FLOWS[id];
 // カテゴリごとの集計に使う支出。現金収支では、返済などを、カテゴリとは別のものとして足す
 const flows = (tx, r) => { if (!cashView()) return tx; const es = W.entries().filter((e) => e.side === 'tx'); return [...tx.map((t) => ((t.refund ? lentIn() : t.flow) ? { ...t, orig: t, categoryId: flowId(t), genreId: null, subId: null } : t)), ...(r ? L.inRange(es, r) : es).map((e) => ({ ...e, orig: e, categoryId: flowId(e), genreId: null, subId: null, marks: [] }))]; };
@@ -91,7 +94,7 @@ const earnings = () => W.entries().flatMap((e) => {
   if (e.entry === 'income') return !e.flow || e.gift ? [one({ categoryId: e.categoryId, genreId: e.genreId, subId: e.subId })] : cash ? [one({ categoryId: 'y-flow' })] : [];
   if (e.side !== 'income') return [];
   if (e.moved === undefined) return cash ? [one({ categoryId: 'y-borrow' })] : [];
-  return [...(e.amount !== e.moved ? [one({ ...S.interestIn(), amount: e.amount - e.moved })] : []), ...(cash ? [one({ categoryId: 'y-back', amount: e.moved })] : [])];
+  return [...(e.amount !== e.moved ? [one({ ...S.interestIn(), amount: e.amount - e.moved })] : []), ...(cash ? [one({ categoryId: `y-${e.split}`, amount: e.moved })] : [])];
 });
 // 収入を支払元と名目で絞り込む。選んだ値は「=」の後ろに持ち、「=」だけなら記入のない収入を指す
 const fits = (v, f) => !f || (v || '') === f.slice(1), incFit = (t, payer, about) => fits(t.payer, payer) && fits(t.about, about);
@@ -186,7 +189,7 @@ const views = {
       <div class="filters"><div class="search"><input type="search" data-i="q" value="${ui.q}" placeholder="お店・支払元・名目・メモ・金額で全期間を検索" aria-label="検索"></div></div>
       ${seg('only', side, [['tx', '支出'], ['income', '収入']])}
       ${h`<div class="filters">${catFilters('cat', 'mark')}
-      <select data-i="refund" aria-label="区分${side === 'tx' ? 'と支払い状況' : ''}で絞り込む">${opt('', '区分: 指定なし', ui.refund)}${side === 'tx' ? h`<optgroup label="区分">${Object.entries(SPLITS.tx).map(([v, l]) => opt(v, l, ui.refund))}</optgroup><optgroup label="支払い状況（実支出）">${Object.entries(PAID).map(([v, l]) => opt(v, l, ui.refund))}</optgroup>` : Object.entries(SPLITS[side]).map(([v, l]) => opt(v, l, ui.refund))}</select>
+      <select data-i="refund" aria-label="区分${side === 'tx' ? 'と支払い状況' : ''}で絞り込む">${opt('', '区分: 指定なし', ui.refund)}${side === 'tx' ? h`<optgroup label="区分">${splitList('tx').map(([v, l]) => opt(v, l, ui.refund))}</optgroup><optgroup label="支払い状況（実支出）">${Object.entries(PAID).map(([v, l]) => opt(v, l, ui.refund))}</optgroup>` : splitList(side).map(([v, l]) => opt(v, l, ui.refund))}</select>
       ${side === 'tx' ? '' : incFilters('payer', 'about')}</div>`}
       <div id="hist">${histBody()}</div>`;
   },
@@ -300,12 +303,11 @@ function filtered() {
   });
   return tx;
 }
-// 支出以外の記録。借入や株式の売却などは収入に、返済や預け入れなどは支出に並べる（sideOf）。年末の時価のようにお金が動かないものは出さず、「資産」から見る。支出のカテゴリや集計タグで絞り込んでいるときは出さない。「奨学金 › 貸与型」で絞り込むと、返済も出す
+// 支出以外の記録。借入や株式の売却などは収入に、返済や預け入れなどは支出に並べる（sideOf）。年末の時価のようにお金が動かないものは出さず、「資産」から見る。支出のカテゴリや集計タグでも、支出と同じように絞り込める。「奨学金 › 貸与型」で絞り込むと、返済も出す
 const sideOf = (e) => (e.entry === 'income' || SPLITS.income[e.split] ? 'income' : SPLITS.tx[e.split] || PAID[e.split] ? 'tx' : '');
 function others() {
-  if (ui.mark || (ui.cat && !S.isEarn(ui.cat))) return [];
   const q = ui.q.normalize('NFKC').trim().toLowerCase(), qn = q.replace(/[,¥]/g, ''), r = q || ui.refund ? null : histRange();
-  return W.entries().filter((e) => (!ui.refund || e.split === ui.refund) && (!(ui.payer || ui.about) || (e.entry === 'income' && incFit(e, ui.payer, ui.about))) && (!ui.cat || [e.categoryId, e.genreId, e.subId].includes(ui.cat)) && (sideOf(e) === ui.only || (onlyIn() && S.isEarn(ui.cat))) && (!r || (e.date >= r.start && e.date <= r.end)) && (!q || String(e.amount) === qn || [e.title, e.sub].some((x) => x.normalize('NFKC').toLowerCase().includes(q))));
+  return W.entries().filter((e) => (!ui.refund || e.split === ui.refund) && (!(ui.payer || ui.about) || (e.entry === 'income' && incFit(e, ui.payer, ui.about))) && (!ui.mark || e.marks.includes(ui.mark)) && (!ui.cat || (e.cats || [e.categoryId, e.genreId, e.subId]).includes(ui.cat)) && (sideOf(e) === ui.only || (onlyIn() && S.isEarn(ui.cat))) && (!r || (e.date >= r.start && e.date <= r.end)) && (!q || String(e.amount) === qn || W.words(e).some((x) => x.normalize('NFKC').toLowerCase().includes(q))));
 }
 // せまい画面のカレンダーでは大きい金額を「56万」のように縮める
 const calNum = (n) => (innerWidth < 820 && Math.abs(n) >= 100000 ? `${Math.round(n / 10000)}万` : n.toLocaleString());
@@ -391,7 +393,7 @@ function yearTrend(tx) {
   });
 }
 // 推移の棒を分ける内訳。大カテゴリなら中カテゴリごと、中カテゴリなら小カテゴリごと。
-// 色は全期間の金額が多い7つに付け、残りは「そのほか」にまとめる。月や年を変えても同じカテゴリは同じ色のまま
+// 色は全期間の金額が多い7つに付け、残りは「上位7つ以外」にまとめる。月や年を変えても同じカテゴリは同じ色のまま
 function trendParts(n) {
   // 収入は、下の階層がないカテゴリや、支払元だけを選んだときに、名目ごとに分ける
   const deep = n && n.path.length < 3 && n.kids.length, mine = sideAll().filter((t) => !n || belongs(t, n.id)), about = !deep && isIn() && (n || ui.anPayer) && mine.some((t) => t.about); if (!deep && !about) return null;
@@ -401,7 +403,7 @@ function trendParts(n) {
   let i = 0; const items = used.map((k) => ({ id: k.id, name: k.name, color: !top || top.has(k.id) ? `var(--c${++i})` : '' }));
   const sums = (list) => new Map(groupSum(list, of).map((g) => [g.key, g]));
   // 棒の内訳。まとめた分は1つにする
-  const split = (list) => { const m = sums(list), rest = items.filter((k) => !k.color); return [...items.filter((k) => k.color).map((k) => ({ ...k, value: m.get(k.id)?.sum || 0 })), ...(rest.length ? [{ name: 'そのほか', color: OTHER, value: rest.reduce((s, k) => s + (m.get(k.id)?.sum || 0), 0) }] : [])]; };
+  const split = (list) => { const m = sums(list), rest = items.filter((k) => !k.color); return [...items.filter((k) => k.color).map((k) => ({ ...k, value: m.get(k.id)?.sum || 0 })), ...(rest.length ? [{ name: '上位7つ以外', color: OTHER, value: rest.reduce((s, k) => s + (m.get(k.id)?.sum || 0), 0) }] : [])]; };
   return { items, sums, split };
 }
 const OTHER = 'var(--ink2)';
@@ -411,7 +413,7 @@ function trendLegend(parts, list, n) {
   return h`<div class="legend-rows" style="margin-top:8px">${rows.map((k) => {
     const inner = h`<i class="sw" style="--c:${k.color || OTHER}"></i><span class="mid"><span class="t">${k.name}</span></span><span class="amt num">${yen(m.get(k.id).sum)}<small>${m.get(k.id).count.toLocaleString()}件</small></span>`;
     return k.id && S.node(k.id)?.kids.length ? h`<button class="row" data-a="trend-cat" data-id="${k.id}">${inner}</button>` : h`<div class="row">${inner}</div>`;
-  })}</div>${folded ? h`<p class="sub" style="margin-top:12px">灰色の印は、グラフでは「そのほか」に1つにまとめています。</p>` : ''}`;
+  })}</div>${folded ? h`<p class="sub" style="margin-top:12px">灰色の印は、グラフでは「上位7つ以外」として1つにまとめています。</p>` : ''}`;
 }
 const months12 = () => Array.from({ length: 12 }, (_, i) => L.addMonths(ui.period, i - 11));
 
@@ -618,9 +620,10 @@ const markPicker = (f) => {
 // 税金や社会保険料の還付は、支出のマイナスとして記録する。金額の前に−を付けるだけ
 const minus = (f) => /^[-−]/.test(f.expr) && (L.calc(f.expr) ?? -1) < 0;
 const taxBack = (f) => (f.categoryId === 'k16' ? h`<div class="field marks"><span>払った・還付</span><div class="chips" role="group" aria-label="払った・還付">${[['', '払った'], ['1', '還付（戻ってきた）']].map(([v, l]) => h`<button data-a="tax-back" data-v="${v}" aria-pressed="${String(minus(f) === !!v)}">${l}</button>`)}</div></div>` : '');
-const common = (f) => h`${catPicker(f)}${markPicker(f)}
-  ${field('お店', h`<input data-f="place" value="${f.place}" list="places" placeholder="任意" autocomplete="off"><datalist id="places">${recent('place').map((p) => h`<option value="${p}">`)}</datalist>`)}${field('品目', h`<input data-f="item" value="${f.item}" list="items" placeholder="任意" autocomplete="off"><datalist id="items">${recent('item').map((p) => h`<option value="${p}">`)}</datalist>`)}`;
+const goods = (f, where = 'お店') => h`${field(where, h`<input data-f="place" value="${f.place || ''}" list="places" placeholder="任意" autocomplete="off"><datalist id="places">${recent('place').map((p) => h`<option value="${p}">`)}</datalist>`)}${field('品目', h`<input data-f="item" value="${f.item || ''}" list="items" placeholder="任意" autocomplete="off"><datalist id="items">${recent('item').map((p) => h`<option value="${p}">`)}</datalist>`)}`;
 
+const common = (f) => h`${catPicker(f)}${markPicker(f)}
+  ${goods(f)}`;
 const LEVEL = ['', '大カテゴリ', '中カテゴリ', '小カテゴリ'], KEYS = ['', 'categoryId', 'genreId', 'subId'];
 const option = (v, l, cur) => h`<option value="${v}" ${v === cur && 'selected'}>${l}</option>`;
 // カテゴリを移すときに影響する記録。絞り込んで選び、記録ごとに別の移し先を付けられる
@@ -673,9 +676,9 @@ const kidRows = (f, level) => h`<h2 style="margin:18px 0 4px">${LEVEL[level]}</h
 const tripNow = (f) => { const left = S.tripTargets(); return left.find((t) => t.id === f.at) || left.find((t) => !f.skip.has(t.id)); };
 const sheets = {
   tx(f) {
-    return shell(f.title || (f.id ? '記録を編集' : '入力'), h`${f.id || f.newId ? '' : W.kindSeg('tx')}${amountBox(f)}${dateInput(f)}${W.splitPick(f)}${common(f)}${taxBack(f)}
+    return shell(f.title || (f.id || f.over ? '記録を編集' : '入力'), h`${f.id || f.newId || f.over ? '' : W.kindSeg('tx')}${amountBox(f)}${dateInput(f)}${W.splitPick(f)}${common(f)}${taxBack(f)}
       ${field('メモ', memoInput(f.memo))}`,
-    f.pad ? padKeys() : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="del-tx">削除</button><button class="btn" data-a="dup-tx">複製</button>` : f.newId ? '' : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`);
+    f.pad ? padKeys() : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="del-tx">削除</button><button class="btn" data-a="dup-tx">複製</button>` : f.newId || f.over ? '' : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`);
   },
   rec(f) {
     return shell(f.id ? '繰り返しを編集' : '繰り返しを追加', h`${amountBox(f)}
@@ -777,7 +780,7 @@ const inputDate = () => lastDate || today();
 const entered = (f) => { if (!f.id && L.isDate(f.date)) lastDate = f.date; };
 // 新しい入力の日付の欄。今日でないときは色を変え、今日に戻すボタンを出す
 const notToday = (f) => (L.isDate(f.date) && f.date !== today() ? 'off' : '');
-const dateInput = (f, label = '日付') => (f.id || f.newId || (f.kind === 'mv' && f.from?.id) ? field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`) : h`<div class="dt ${notToday(f)}">${field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`)}<button data-a="date-today">今日に戻す</button></div>`);
+const dateInput = (f, label = '日付') => (f.id || f.newId || f.over || (f.kind === 'mv' && (f.from?.id || f.from?.over)) ? field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`) : h`<div class="dt ${notToday(f)}">${field(label, h`<input type="date" data-f="date" data-live value="${f.date || ''}" required>`)}<button data-a="date-today">今日に戻す</button></div>`);
 const blankTx = (o = {}) => ({ kind: 'tx', type: 'payment', expr: '', date: inputDate(), categoryId: null, genreId: null, subId: null, own: [], off: [], place: '', item: '', memo: '', excluded: false, refund: '', pad: touch, ...o });
 // 出張の交通費・宿泊費・参加費は、新しく付けるときだけ、はじめから「立替払い」にする。区分を手で変えたあとは触らない
 function autoRefund(f) {
@@ -824,7 +827,7 @@ async function saveCat(f) {
 async function submit(next) {
   const f = form;
   if (f.kind === 'shift') return actions['shift-do']();
-  if (W.submits[f.kind]) { if (!await W.submits[f.kind](f)) return; if (f.kind === 'income' || (f.kind === 'mv' && !f.undo)) entered(f); if (next) { f.expr = f.memo = ''; actions.kind({ v: 'income' }); } else closeSheet(); render(true); return; }
+  if (W.submits[f.kind]) { if (!await W.submits[f.kind](f)) return; if (f.kind === 'income' || (f.kind === 'mv' && !f.undo)) entered(f); if (next && f.kind === 'mv') openSheet(blankTx({ date: f.date })); else if (next) { f.expr = f.memo = ''; actions.kind({ v: 'income' }); } else closeSheet(); render(true); return; }
   if (f.kind === 'tx' || f.kind === 'rec') {
     const amount = L.calc(f.expr);
     if (amount === null) return toast(f.expr ? '金額の式を読み取れません' : '金額を入力してください');
@@ -834,10 +837,12 @@ async function submit(next) {
       if (!L.isDate(f.date)) return toast('日付を入力してください');
       const paid = f.id ? W.duePays(f.id) : [], due = f.due && !f.refund && !f.flow;
       if (due && amount <= 0) return toast('「未払い」の支出は、0より大きい金額にしてください');
-      if (paid.length && !due) return toast('支払いの記録があるので、支払い状況は「未払い」のままにしてください。変えるときは、先に履歴から支払いの記録を削除します');
+      if (paid.length && !due) return toast('未払い精算の記録があるので、支払い状況は「未払い」のままにしてください。変えるときは、先に履歴からその記録を削除します');
       if (paid.length && amount < paid.reduce((n, m) => n + m.amount, 0)) return toast('すでに払った額より少なくはできません');
       if (paid.some((m) => m.date < f.date)) return toast('支払いの記録より後の日付にはできません');
-      await S.save('tx', { ...base, id: f.id || f.newId, date: f.date, excluded: !!f.excluded, ...(f.refund ? { refund: f.refund } : f.flow ? { flow: true } : f.due && { due: true }), createdAt: f.createdAt || Date.now(), ...(f.recurringId && { recurringId: f.recurringId }), ...(f.incomeId && { incomeId: f.incomeId }), ...(f.importId && { importId: f.importId }) });
+      const save = async (o) => { if (!f.over) return S.save('tx', o); const { id, ...data } = o; f.undo = await W.toTx(f.over, data); };
+      await save({ ...base, id: f.id || f.newId, date: f.date, excluded: !!f.excluded, ...(f.refund ? { refund: f.refund } : f.flow ? { flow: true } : f.due && { due: true }), createdAt: f.createdAt || Date.now(), ...(f.recurringId && { recurringId: f.recurringId }), ...(f.incomeId && { incomeId: f.incomeId }), ...(f.importId && { importId: f.importId }) });
+      if (f.over) { closeSheet(); render(true); toast(`「${f.refund ? REFUND.wait : due ? L.PAID.due : '実支出'}」に変えました`, { label: '元に戻す', fn: async () => { await f.undo(); render(true); } }); return; }
       entered(f);
       if (!f.id && !f.newId) { ui.period = L.periodOf(f.date); ui.year = L.yearOf(ui.period, firstMonth()); }
       toast(`${yen(amount)}を${f.id ? '更新' : '記録'}しました`);
@@ -980,8 +985,8 @@ const actions = {
     else if (e.length < 40) e = (e + d.v).replace(/(^|[÷×−+])0+(?=\d)/g, '$1');
     form.expr = e; $('[data-amount]', sheet).value = e; $('#calc').textContent = calcText(form);
   },
-  'pick-cat': (d) => { if (form.kind === 'mv') return form.categoryId !== d.id && W.leaveLoan(d.id); if (form.categoryId !== d.id) form.genreId = form.subId = null; form.categoryId = d.id; form.pad = false; autoRefund(form); drawSheet(); },
-  'pick-genre': (d) => { if (form.kind === 'mv') return W.leaveLoan(form.categoryId, S.isLoan(d.id) ? null : d.id); if (form.kind === 'income' && S.isLoan(d.id)) return W.toLoan(); form.genreId = form.genreId === d.id ? null : d.id; form.subId = null; autoRefund(form); drawSheet(); },
+  'pick-cat': (d) => { if (form.kind === 'mv' && !W.isOut(form)) return form.categoryId !== d.id && W.leaveLoan(d.id); if (form.kind === 'mv' && form.categoryId === d.id) { form.categoryId = form.genreId = form.subId = null; return drawSheet(); } if (form.categoryId !== d.id) form.genreId = form.subId = null; form.categoryId = d.id; form.pad = false; autoRefund(form); drawSheet(); },
+  'pick-genre': (d) => { if (form.kind === 'mv' && !W.isOut(form)) return W.leaveLoan(form.categoryId, S.isLoan(d.id) ? null : d.id); if (form.kind === 'income' && S.isLoan(d.id)) return W.toLoan(); form.genreId = form.genreId === d.id ? null : d.id; form.subId = null; autoRefund(form); drawSheet(); },
   'pick-sub': (d) => { form.subId = form.subId === d.id ? null : d.id; drawSheet(); },
   'del-tx': () => {
     const pays = W.duePays(form.id), ids = [form.id, ...W.dueTrail(form.id)];
@@ -1093,7 +1098,7 @@ const actions = {
   },
   'td-undo': async () => { const { fn } = ui.tidy.undo; ui.tidy.undo = null; await fn(); render(true); toast('元に戻しました'); },
 };
-const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, dateText, blankTx, inputDate, dateInput, catPicker, txRow, amountBox, padKeys, touch, editTx: (id) => actions.edit({ id }) });
+const W = wealth({ ui, form: () => form, field, option, seg, head, icon, shell, toast, render, openSheet, closeSheet, drawSheet, confirmSheet, spanNav, periodNav, viewSeg, spent, catBar, groupSum, mlabel, fulldate, memoInput, yearName, firstMonth, dateText, blankTx, inputDate, dateInput, catPicker, txRow, amountBox, padKeys, markPicker, goods, catIcon, color, touch, editTx: (id) => actions.edit({ id }) });
 const B = bank({ ui, head, option, toast, render }, W);
 const K = bulkView({ ui, head, toast, render, giveFile });
 for (const M of [W, B, K]) { Object.assign(views, M.views); Object.assign(sheets, M.sheets); Object.assign(actions, M.actions); }

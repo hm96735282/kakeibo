@@ -2,7 +2,7 @@
 import { h, raw } from './html.js';
 import * as L from './lib.js';
 import * as S from './store.js';
-import { KINDS, LABEL, decode, listText, parse, plan, template } from './bulk.js';
+import { KINDS, LABEL, askForm, decode, kindName, listText, parse, plan, template } from './bulk.js';
 import { RATE } from './money.js';
 import * as Y from './yearly.js';
 import { claudeMemo } from './formemo.js';
@@ -11,23 +11,23 @@ const { yen, today } = L;
 const ACCT = { nisa: 'NISA', tokutei: '特定口座' };
 
 export function bulkView(x) {
-  const { ui, head, toast, render, giveFile } = x, st = () => (ui.bulk ??= { rows: null, name: '', skipped: 0, picks: new Map(), undo: null, paste: '', memo: false });
+  const { ui, head, toast, render, giveFile } = x, st = () => (ui.bulk ??= { rows: null, name: '', skipped: 0, picks: new Map(), forms: new Map(), undo: null, paste: '', memo: false });
   const catNames = (t) => { const c = S.describe(t); return [c.categoryId, c.genreId, c.subId].map((id) => id && S.node(id)?.name).filter(Boolean); };
   const ctx = () => ({ start: S.start(), today: today(), now: Date.now(), rate: S.setting('rate', RATE), assets: S.assets(), moves: S.moves(), txs: S.txs().map((t) => ({ id: t.id, ...S.record(t.id).data })), cats: S.categories(), pathOf: S.pathOf, catOf: catNames });
   const md = (d) => d.replace(/-/g, '/'), when = (it) => (it.kind === 'value' ? `${it.v.date.slice(0, 4)}年末` : md(it.v.date));
-  const show = (k, v) => (v === undefined || v === '' ? 'なし' : ['amount', 'tax'].includes(k) ? yen(v) : ['date', 'from', 'back'].includes(k) ? md(v) : k === 'acct' ? ACCT[v] || v : k === 'part' ? (v ? '一部' : '全部') : k === 'cat' ? [v].flat().join(' › ') : String(v));
+  const show = (k, v) => (v === undefined || v === '' ? 'なし' : ['amount', 'tax'].includes(k) ? yen(v) : ['date', 'from', 'back'].includes(k) ? md(v) : k === 'acct' ? ACCT[v] || L.formOf(v).name : k === 'part' ? (v ? '一部' : '全部') : k === 'cat' ? [v].flat().join(' › ') : String(v));
   // その行で何が起きるか
   function effect(it) {
     const { kind, v } = it, t = it.target;
-    return [v.acct && (ACCT[v.acct] || v.acct), it.made && '新しい銘柄', kind === 'due' && [v.cat].flat().join(' › '), ['back', 'pay'].includes(kind) && t && `${md(t.date)}の${kind === 'back' ? '預け入れ' : '未払い'}の${v.part ? '一部' : '全部'}`, it.gain ? (it.gain > 0 ? `利息 ${yen(it.gain)}` : `損失 ${yen(-it.gain)}`) : '', it.fee ? `手数料 ${yen(it.fee)}` : '', kind === 'sell' && it.data?.tax ? `税金 ${yen(it.data.tax)}` : '', kind === 'sell' && v.held && `${v.held}のうち${v.sold}を売却`, v.back && `戻る予定 ${md(v.back)}`, v.memo].filter(Boolean).join('・');
+    return [ACCT[v.acct], it.made && '新しい銘柄', kind === 'due' && [v.cat].flat().join(' › '), ['back', 'pay'].includes(kind) && t && `${md(t.date)}の${kind === 'back' ? '預け入れ' : '未払い'}の${v.part ? '一部' : '全部'}`, it.gain ? (it.gain > 0 ? `利息 ${yen(it.gain)}` : `損失 ${yen(-it.gain)}`) : '', it.fee ? `手数料 ${yen(it.fee)}` : '', kind === 'sell' && it.data?.tax ? `税金 ${yen(it.data.tax)}` : '', kind === 'sell' && v.held && `${v.held}のうち${v.sold}を売却`, v.back && `戻る予定 ${md(v.back)}`, v.memo].filter(Boolean).join('・');
   }
-  const line = (it, more = '') => (it.steps ? yline(it, more) : h`<span class="mid"><span class="t wrap">${it.v.name}</span><span class="s wrap">${when(it)}・${KINDS[it.kind].name}${effect(it) ? `・${effect(it)}` : ''}</span>${more}${it.extra ? h`<span class="s wrap late">使わない列（${it.extra.join('、')}）は読みません</span>` : ''}</span><span class="amt num">${yen(it.v.amount)}</span>`);
+  const line = (it, more = '') => (it.steps ? yline(it, more) : h`<span class="mid"><span class="t wrap">${it.v.name}</span><span class="s wrap">${when(it)}・${kindName(it.kind, it.v.acct || it.target?.form)}${effect(it) ? `・${effect(it)}` : ''}</span>${more}${it.extra ? h`<span class="s wrap late">使わない列（${it.extra.join('、')}）は読みません</span>` : ''}</span><span class="amt num">${yen(it.v.amount)}</span>`);
   const tick = (it, more) => h`<label class="row"><input type="checkbox" data-i="bulk-on" data-line="${it.line}" ${it.on && 'checked'}>${line(it, more)}</label>`;
-  const changes = (it) => (it.diff?.length ? it.diff.map((k) => h`<span class="s wrap">${LABEL[k]}: ${show(k, it.was.v[k])} → <b>${show(k, it.v[k])}</b></span>`) : '');
+  const changes = (it) => (it.diff?.length ? it.diff.map((k) => h`<span class="s wrap">${k === 'acct' && it.kind === 'lend' ? '種類' : LABEL[k]}: ${show(k, it.was.v[k])} → <b>${show(k, it.v[k])}</b></span>`) : '');
   const part = (title, note, list, open = true) => (!list.length ? '' : h`<details class="bulk" ${open && 'open'}><summary>${title}（${list.length}件）</summary>${note && h`<p class="sub">${note}</p>`}<div class="rows">${list}</div></details>`);
   const rowsOf = (list) => h`<div class="rows">${list.map(([t, a, b, n]) => h`<div class="row"><span class="mid"><span class="t wrap">${t}</span><span class="s wrap cols">${a && h`<b>${a}</b>`}${b ? `${a ? '　' : ''}${b}` : ''}</span><span class="s wrap">${n}</span></span></div>`)}</div>`;
   const byDay = () => rowsOf(Object.values(KINDS).map((k) => [k.name, k.need.map((c) => LABEL[c]).join('、'), k.may.map((c) => LABEL[c]).join('、'), k.note]));
-  const guide = () => h`<section class="card"><h2>種類ごとの額の意味</h2><p class="sub" style="margin:6px 0 4px">種類、名前、最初の日、最初の額は必ず入れます。未払いはカテゴリも要ります。年末の額は、分からなければ空のままにします。0は「0円だった」という意味です。「変わった日」の列は「変わった日3」「変わった後の額3」のように足せます。同じ日の額がいくつもあるときは、「2024/3/31」のような日付を見出しにした列も使えます。</p>${rowsOf(Object.values(Y.KINDS).map((k) => [k.name, '', `最初: ${k.first}　年末: ${k.year}　終わり: ${k.end}`, k.note]))}</section>`;
+  const guide = () => h`<section class="card"><h2>種類ごとの額の意味</h2><p class="sub" style="margin:6px 0 4px">種類、名前、最初の日、最初の額は必ず入れます。未払いはカテゴリも要ります。年末の額は、分からなければ空のままにします。0は「0円だった」という意味です。「変わった日」の列は「変わった日3」「変わった後の額3」のように足せます。同じ日の額がいくつもあるときは、「2024/3/31」のような日付を見出しにした列も使えます。</p>${rowsOf(Y.USED.map((k) => [k.name, '', `最初: ${k.first}　年末: ${k.year}　終わり: ${k.end}`, k.note]))}</section>`;
   const file = (label, cls) => h`<label class="btn ${cls}">${label}<input type="file" accept=".csv,.txt,.tsv,text/csv" data-i="bulk" hidden></label>`;
   // 支出のカテゴリを「大 > 中 > 小」の形で並べる。いちばん下の段だけ
   const paths = () => S.categories().flatMap((c) => (c.genres?.length ? c.genres.flatMap((g) => (g.subs?.length ? g.subs.map((u) => [c, g, u]) : [[c, g]])) : [[c]])).map((l) => l.map((n) => n.name).join(' > '));
@@ -39,11 +39,15 @@ export function bulkView(x) {
   }
   // 1行が1つの資産のときの、確かめる行
   const yline = (it, more = '') => h`<span class="mid"><span class="t wrap">${it.v.name}</span><span class="s wrap">${Y.KINDS[it.kind].name}${it.v.date ? `・${md(it.v.date)}から` : ''}</span>${more}${it.st === 'same' ? '' : h`${it.steps.map(([l, n]) => h`<span class="s wrap step"><span>${l}</span><span class="num">${yen(n)}</span></span>`)}${it.gone.length ? h`<span class="s wrap late">CSVで空になったので消すもの: ${it.gone.join('、')}</span>` : ''}${it.guess ? h`<span class="s wrap">「◯年に…」の分は、日付が分からないので、その年の12月31日の記録にします。日付が分かれば、CSVの「変わった日」に入れて読み直せます。</span>` : ''}`}</span><span class="amt num">${it.v.amount === undefined ? '' : yen(it.v.amount)}</span>`;
+  // 種類が分からない行は、本人が選んだ種類で読む
+  const planned = (u) => { const c = ctx(); return u.plan(u.rows.map((r) => u.ask(r, c, u.forms.get(r.line))), c, u.picks); };
+  const formPick = (it) => h`<select class="inp" data-i="bulk-form" data-line="${it.line}" aria-label="${it.raw.name}の種類" style="margin-top:8px"><option value="">種類を選ぶ</option>${L.FORMS.map((f) => h`<option value="${f.form}" ${it.asked === f.form && 'selected'}>${f.name}</option>`)}</select>`;
   function check(u) {
-    const p = u.plan(u.rows, ctx(), u.picks), of = (...s) => p.items.filter((it) => s.includes(it.st)), data = new Map(p.list.map((r) => [r.id, r.data])); for (const it of p.items) if (it.on) it.data = data.get(it.id);
-    const news = of('new'), edits = of('change'), asks = of('check'), sames = of('same'), bads = of('bad'), n = p.items.filter((it) => it.on).length;
-    return h`<section class="card"><h2>${u.name}</h2><div class="rows">${[['新しく入る', news], ['内容を変える', edits], ['確かめてほしい', asks], ['すでにある（何もしない）', sames], ['入れられない', bads]].filter(([, l]) => l.length).map(([t, l]) => h`<div class="row"><span class="mid"><span class="t">${t}</span></span><span class="amt num">${l.length.toLocaleString()}件</span></div>`)}</div>${!p.items.length ? h`<p class="sub" style="margin-top:8px">${u.skipped ? '説明と記入例の行しかありません。その下に、記録を入れてください。' : '記録の行がありません。'}</p>` : ''}
+    const p = planned(u), of = (...s) => p.items.filter((it) => s.includes(it.st)), data = new Map(p.list.map((r) => [r.id, r.data])); for (const it of p.items) if (it.on) it.data = data.get(it.id);
+    const news = of('new'), edits = of('change'), asks = of('check'), sames = of('same'), bads = of('bad').filter((it) => !it.ask), kinds = p.items.filter((it) => it.ask || it.asked), n = p.items.filter((it) => it.on).length;
+    return h`<section class="card"><h2>${u.name}</h2><div class="rows">${[['新しく入る', news], ['内容を変える', edits], ['種類を選んでほしい', kinds.filter((it) => it.ask)], ['確かめてほしい', asks], ['すでにある（何もしない）', sames], ['入れられない', bads]].filter(([, l]) => l.length).map(([t, l]) => h`<div class="row"><span class="mid"><span class="t">${t}</span></span><span class="amt num">${l.length.toLocaleString()}件</span></div>`)}</div>${!p.items.length ? h`<p class="sub" style="margin-top:8px">${u.skipped ? '説明と記入例の行しかありません。その下に、記録を入れてください。' : '記録の行がありません。'}</p>` : ''}
       ${part('入れられない', 'ほかの行は取り込めます。直したCSVを読み直せば、残りだけが入ります。', bads.map((it) => h`<div class="row"><span class="mid"><span class="t wrap">${it.line}行目${it.raw.name ? `　${it.raw.name}` : ''}</span><span class="s wrap">${[it.raw.date, it.raw.kind].filter(Boolean).join('・')}</span>${it.why.map((w) => h`<span class="s wrap late">${w}</span>`)}</span><span class="amt num">${it.raw.amount}</span></div>`))}
+      ${part('種類を選んでほしい', '前の版の名前で書かれていて、種類が分からないものです。選ぶまでは取り込みません。', kinds.map((it) => h`<div class="row"><span class="mid"><span class="t wrap">${it.raw.name}</span><span class="s wrap">${[it.raw.date, it.raw.kind].filter(Boolean).join('・')}</span>${formPick(it)}</span><span class="amt num">${it.raw.amount}</span></div>`))}
       ${part('確かめてほしい', 'チェックを付けたものだけ、取り込みます。', asks.map((it) => tick(it, h`<span class="s wrap late">${it.note}</span>${changes(it)}`)))}
       ${part('内容を変える', '', edits.map((it) => tick(it, changes(it))))}
       ${part('新しく入る', '', news.map((it) => tick(it)), news.length <= 30)}
@@ -66,7 +70,7 @@ export function bulkView(x) {
     'bulk-go': async () => {
       const u = st(); if (busy || !u.rows) return; busy = true;
       try {
-        const p = u.plan(u.rows, ctx(), u.picks), going = p.items.filter((it) => it.on); if (!going.length) return;
+        const p = planned(u), going = p.items.filter((it) => it.on); if (!going.length) return;
         // 取り消せるように、変える前の内容を控える
         const live = p.list.filter((r) => { const now = S.record(r.id); return now && !now.deleted; }), olds = live.map((r) => ({ id: r.id, kind: r.kind, data: S.record(r.id).data })), ids = p.list.filter((r) => !live.includes(r)).map((r) => r.id);
         await S.put(p.list); const edits = going.filter((it) => it.was).length; ui.bulk = null; st().undo = { olds, ids, edits, fresh: going.length - edits }; render();
@@ -75,10 +79,11 @@ export function bulkView(x) {
     'bulk-undo': async () => { const { undo } = st(); if (!undo) return; ui.bulk = null; await S.put([...undo.olds, ...undo.ids.map((id) => ({ ...S.record(id), updatedAt: undefined, deleted: true }))]); render(); toast('元に戻しました'); },
   };
   // 見出しで、年末ごとの形か日付ごとの形かを見分ける
-  function read(text, name) { const way = Y.isYearly(text) ? Y : { parse, plan }, { rows, skipped } = way.parse(text), { paste } = st(); ui.bulk = null; Object.assign(st(), { rows, skipped, name, plan: way.plan, paste }); render(); }
+  function read(text, name) { const way = Y.isYearly(text) ? Y : { parse, plan, askForm }, { rows, skipped } = way.parse(text), { paste } = st(); ui.bulk = null; Object.assign(st(), { rows, skipped, name, plan: way.plan, ask: way.askForm, paste }); render(); }
   async function change(el) {
     if (el.dataset.i === 'bulk-paste') return; const u = st();
     if (el.dataset.i === 'bulk-on') { u.picks.set(Number(el.dataset.line), el.checked); return render(true); }
+    if (el.dataset.i === 'bulk-form') { u.forms.set(Number(el.dataset.line), el.value); return render(true); }
     const f = el.files[0]; if (!f) return; el.value = '';
     read(decode(await f.arrayBuffer()), f.name);
   }

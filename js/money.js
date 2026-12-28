@@ -18,7 +18,7 @@
 // due: true の支出は、まだ払っていない。預金・現金は減らさず、同じ額の負債（type: 'due'）にする
 // flow: true は、実収入・実支出に入れない印（以前の画面で「出入りだけ」としたもの。今の画面では付けない）
 // opening の付いた資産・借金は、前からあったもの。登録しても、預金・現金は動かない
-import { addMonths, dueDates, periodRange } from './lib.js';
+import { addMonths, dueDates, formOf, periodRange } from './lib.js';
 
 // 払った額 paid を、選んだ未払い rows（古い順。left は残り、set は自分で決めた額か null）に割り当てる
 // fee を決めていなければ、残りの合計を超えた分を手数料にする。over は、どこにも充てていない額（足りなければマイナス）
@@ -53,6 +53,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
   for (const { kind, date, r } of events) {
     // cash: 預金・現金の増減, inc・exp: 収入と支出, gain: 損益, adj: 合わせた分, open: あとから登録した分
     const e = { date, kind, r, cash: 0, inc: 0, exp: 0, gain: 0, adj: 0, open: 0 }, a = items.get(r.assetId), it = s.items.get(r.assetId);
+    if (a?.type === 'deposit') e.form = a.form;
     if (kind === 'tx' && r.due) { e.exp = r.amount; s.items.set(r.id, { id: r.id, type: 'due', left: r.amount }); }
     else if (kind === 'tx') { if (!r.refund) { e.cash = -r.amount; e.exp = r.amount; } else if (lent) { e.cash = -r.amount; s.lent += r.amount; } }
     else if (kind === 'income') { e.cash = e.inc = r.amount; }
@@ -124,7 +125,7 @@ export function statement(log, start, end) {
     else if (kind === 'pay') s.paid.push({ ...r, amount: -e.cash });
     else {
       if (e.interest) s.incomes.push({ type: 'interest', amount: e.interest, date: e.date });
-      move(kind === 'open' ? r.type : kind, e.cash - (e.interest || 0));
+      move(kind === 'open' && r.type === 'deposit' ? formOf(r.form).out : kind === 'back' ? formOf(e.form).back : kind, e.cash - (e.interest || 0));
     }
   }
   const of = (l, flow) => l.reduce((n, t) => (!!t.flow === flow ? n + t.amount : n), 0);

@@ -4,8 +4,19 @@
 const pad = (n) => String(n).padStart(2, '0');
 const utc = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
 const str = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
-// 実支出の「支払い状況」の言葉
-export const PAID = { paid: '支払済', due: '未払い', pay: '未払い精算' };
+// 実支出の「支払い状況」の言葉と、未払いを払ったときの区分の名前
+// 預けた・貸したお金の種類。form は記録に入る値で、前からの記録と同じまま変えない。画面に出す名前と区分だけをここで決める
+export const FORMS = [
+  { form: '定期預金', name: '定期預金', icon: '🏦', color: 1, out: 'lend', outName: '定期預金預け入れ', back: 'back', backName: '定期預金引き出し' },
+  { form: '債券', name: '債券', icon: '📜', color: 2, out: 'bond', outName: '債券購入', back: 'bondback', backName: '債券償還' },
+  { form: '人に貸したお金', name: '貸付金', icon: '🤝', color: 6, out: 'loan', outName: '貸付', back: 'loanback', backName: '貸付回収' },
+];
+// 前の版で「そのほか」を選んだ記録。新しくは選べないが、記録はそのまま残して見られるようにする
+export const OLD_FORM = { form: 'そのほか', name: '前の「そのほか」', icon: '🏦', color: 0, out: 'oldlend', outName: '前の「そのほか」', back: 'oldback', backName: '前の「そのほか」から戻った分', old: true };
+export const formOf = (form) => FORMS.find((f) => f.form === form || f.name === form) || (form ? OLD_FORM : FORMS[0]);
+// 区分から、資産の動きの種類（mt）と form を引く
+export const MOVE_OF = Object.fromEntries([...FORMS, OLD_FORM].flatMap((f) => [[f.out, { mt: 'lend', form: f.form }], [f.back, { mt: 'back', form: f.form }]]));
+export const PAID = { paid: '支払済', due: '未払い' }, PAY = '未払い精算';
 export const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 export const addDays = (s, n) => { const d = utc(s); d.setUTCDate(d.getUTCDate() + n); return str(d); };
 export const weekday = (s) => utc(s).getUTCDay();

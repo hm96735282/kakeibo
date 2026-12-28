@@ -292,3 +292,5 @@ div.sumline{display:flex;align-items:center;justify-content:space-between;gap:12
 .dues-h{margin:18px 0 8px}.dues-h small{display:block;margin-top:2px;font-size:.78rem;font-weight:400;color:var(--ink2)}
 .due-g{display:flex;align-items:center;gap:8px;padding:12px 0 4px}.due-g small{color:var(--ink2);white-space:nowrap}.due-g button{margin-left:auto;min-height:36px;padding:0 4px;color:var(--accent);font-size:.86rem;white-space:nowrap}
 .dues-h.stay{position:sticky;top:-4px;z-index:1;margin:14px -16px 8px;padding:6px 16px;background:var(--surface)}
+/* 返済や未払い精算の、任意のカテゴリの欄。押すと開く */
+.field.fold{width:100%;text-align:left;color:var(--ink);font-size:16px}.field.fold>span:last-child{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}.field.fold i{flex:none;font-style:normal;color:var(--accent);font-size:.9rem}
