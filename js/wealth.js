@@ -77,7 +77,7 @@ export function wealth(x) {
 
   // 立替払いを実支出として数えるか（設定）。数えないときは、行われなかったものとする。どちらでも資産には入れない
   const lentIn = () => S.setting('lentCash') === true;
-  const lentNote = (r) => { if (lentIn()) return ''; const l = L.inRange(S.txs(), r).filter((t) => t.refund && !t.excluded); return l.length ? h`<p class="sub num" style="margin-top:8px">このほかに立替払い ${yen(L.spent(l))}（${l.length}件）。設定で、含めないようにしています。</p>` : ''; };
+  const lentNote = (r) => { if (lentIn()) return ''; const l = L.inRange(S.txs(), r).filter((t) => t.refund && !t.excluded); return l.length ? h`<p class="sub num" style="margin-top:8px">このほかに立替払い ${yen(L.spent(l))}（${l.length}件）。返金前提なので、数えていません。</p>` : ''; };
   // 収支。cash は預金・現金の増減、net は純資産の増減を合計にする
   const OTHERS = { ...Object.fromEntries(ALL_FORMS.flatMap((f) => [[f.out, [f.icon, f.outName]], [f.back, [f.icon, f.backName]]])), buy: ['📈', '株式購入'], sell: ['📈', '株式売却'], set: ['👛', '実際の額に合わせた分'] };
   const result = (r, basis = ui.basis || 'cash') => {
@@ -100,7 +100,7 @@ export function wealth(x) {
   // 合計の内訳。純資産のほうは、資産の画面の「理由」にも使う
   const netRows = (p) => h`${line('実収入 − 実支出', signed(p.real))}${p.gain ? line('値動きなど', signed(p.gain), '株式の値動きや、払わないことにした分など') : ''}${p.marked ? line('実収支に入れない記録', signed(p.marked), '相手の資産や借金を登録していないので、純資産も増減します') : ''}${p.adj ? line('実際の額に合わせた分', signed(p.adj), '記録し忘れなど') : ''}${p.open ? line('前からある資産と借金の登録', signed(p.open)) : ''}`;
   const cashRows = (p) => h`${line('実収入 − 実支出', signed(p.real))}${p.ins.map((e) => line(e.name, signed(e.v)))}${p.outs.map((e) => line(e.name, signed(-e.v)))}${p.rest.map((e) => line(e.name, signed(e.v)))}`;
-  const LENT = () => (lentIn() ? '立替払いは、実支出に数えます。' : '立替払いは数えません（設定で変えられます）。');
+  const LENT = () => (lentIn() ? '立替払いは、自己負担として実支出に数えます。' : '立替払いは、返金前提で数えません（設定で変えられます）。');
   const BASIS = { get cash() { return `借入、借金返済、定期預金の出し入れなども数えます。未払いは、払うまで数えません。${LENT()}`; }, get net() { return `実収入と実支出に、株式の値動きなどを足したものです。未払いも数え、借入や返済などは数えません。${LENT()}`; } };
   const unpaidNote = (p) => (p.unpaid ? h`<p class="sub num" style="margin-top:8px">このほかに、未払いの支出 ${yen(p.unpaid)}。預金・現金は減っていません。</p>` : '');
   // 収入の記録がない期間は、赤字とは表示せず、支出だけを出す
@@ -453,7 +453,7 @@ export function wealth(x) {
   // 実支出の支払い状況。未払いも実支出に数えるので、区分とは段を分ける。未払い精算は実支出が増えないので、返済と同じ区分にする
   const PAID = Object.entries(L.PAID), OLDS = [[OLD_FORM.out, OLD_FORM.outName], [OLD_FORM.back, OLD_FORM.backName]], splitName = (v) => [...SPLIT.tx, ...SPLIT.income, ...OLDS, ...PAID].find(([k]) => k === v)?.[1] || '', isReal = (v) => ['real', 'due'].includes(v);
   const sideOf = (f) => (f.kind === 'mv' ? (['borrow', 'more', 'back', 'sell'].includes(f.mt) ? 'income' : 'tx') : f.kind), splitOf = (f) => (f.kind === 'mv' ? (f.mt === 'lend' ? formOf(f.form).out : f.mt === 'back' ? formOf(f.form).back : f.mt) : f.refund ? 'lent' : f.flow ? 'flow' : f.due ? 'due' : 'real');
-  const SPLIT_NOTE = { lent: '会社などからあとで戻る支出です。戻ったときの記録はいりません。実支出として数えるか、行われなかったものとして数えないかは、設定で選べます。', due: `支払いの猶予など、まだ払っていない支出です。預金・現金は減らさず、「資産」の負債に残します。実支出には、この日付の月に数えます。払ったら、区分「${L.PAY}」で記録します。` };
+  const SPLIT_NOTE = { lent: '会社などからあとで戻る支出です。戻ったときの記録はいりません。返金前提（支出がなかったものとする）か、自己負担（実支出に数える）かは、設定で選べます。', due: `支払いの猶予など、まだ払っていない支出です。預金・現金は減らさず、「資産」の負債に残します。実支出には、この日付の月に数えます。払ったら、区分「${L.PAY}」で記録します。` };
   function splitPick(f) {
     const side = sideOf(f), cur = splitOf(f), saved = f.newId || (f.id && ((f.kind !== 'tx' && !isOut(f)) || f.incomeId)), own = ['real', 'lent', 'due'];
     // 保存済みの支出も、返済や未払い精算などに変えられる（swapOf）。繰り返しやリマインドから開いたもの、給与に結び付いた税金、保存済みの収入は、記録の形が同じものどうしでだけ変えられる。「入れない」は、以前の画面で印を付けた記録にだけ出す
