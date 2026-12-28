@@ -1,5 +1,5 @@
 // ブラウザ内の保存（IndexedDB）と、ファイルでの保存・受け渡し
-import { EARNS, LOAN_ID, nameKey, INTEREST, changeKind, colorOf, exportDue, findPath, freeColor, earnKind, generateRecurring, joinTwins, newerRecords, packRecords, pendingReminders, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
+import { EARNS, GIFT_ID, LOAN_ID, nameKey, INTEREST, changeKind, colorOf, exportDue, findPath, freeColor, earnKind, generateRecurring, joinTwins, newerRecords, packRecords, pendingReminders, skipId, rollbackChanges, tagView, templateAdditions, tidyKey, today, unpackRecords, upgrade } from './lib.js';
 import { duePayments, dueValues, heldAt, run } from './money.js';
 
 // iPadのSafariはMacと名乗るので、タッチの有無で見分ける
@@ -126,7 +126,12 @@ export const setting = (k, d) => { const r = recs.get(`setting-${k}`); return r 
 
 // ---------- 収入と、資産・借金 ----------
 // type は、給与や配当のように特別な扱いをするものだけに付く（lib.js の earnKind）。まとめたあとのカテゴリで決め、消したときは元のタグで決める
-export const incomes = () => memo('income', () => all('income').map((t) => { const s = sorted(t); return { ...s, type: earnKind([s.categoryId, s.genreId, s.subId].filter(Boolean)) || earnKind(t.tags || []) }; }));
+export const incomes = () => memo('income', () => all('income').map((t) => { const s = sorted(t); return { ...s, type: earnKind([s.categoryId, s.genreId, s.subId].filter(Boolean)) || earnKind(t.tags || []), ...(giftOut() && !t.flow && isGift(s) && { flow: true, gift: true }) }; }));
+// 仕送りのカテゴリ。用意したものか、自分で作った同じ名前の大カテゴリ。なければ undefined
+export const giftNode = () => node(GIFT_ID) || node(earns().find((c) => nameKey(c.name) === '仕送り')?.id);
+export const isGift = (t) => { const id = giftNode()?.id; return !!id && [t.categoryId, t.genreId, t.subId].includes(id); };
+// 仕送りを収入に含めない設定か。含めないときは、実収入に入れない記録（flow）として読み、預金・現金と純資産は変えない。記録そのものは書き換えない
+export const giftOut = () => setting('giftOut') === true;
 export const interestIn = () => view().classify([INTEREST]);
 export const assets = () => memo('asset', () => all('asset'));
 export const moves = () => memo('move', () => all('move'));

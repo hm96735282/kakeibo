@@ -93,13 +93,15 @@ const isOldForm = (r) => r.kind === 'category' || ((r.kind === 'tx' || r.kind ==
 // 支出と同じ大・中・小のタグで、大カテゴリの type を earn にする（以前の、使わなくなった収入のカテゴリは income）
 // 奨学金の貸与型。選ぶと収入ではなく借金として記録し、借金のほうに loan の印を付ける
 export const LOAN_ID = 'n05-2';
+// 仕送り。設定で、収入の合計に含めるかを選べる
+export const GIFT_ID = 'n06';
 // 印がなかったころの借金は、どれも貸与型の奨学金だった（本人に確認済み）。印のない版が使われなくなる日より前のものだけを移す
 const LOAN_BEFORE = Date.parse('2027-01-01T00:00:00+09:00');
 const loanForm = (r) => (r.kind === 'asset' && !r.deleted && r.data.type === 'debt' && r.data.loan === undefined && (r.data.createdAt || 0) < LOAN_BEFORE ? { ...r, data: { ...r.data, loan: 'auto' } } : r);
 const top = (id, order, name, icon, color, genres = []) => ({ id, kind: 'category', data: { type: 'earn', name, icon, color, order, hidden: false, genres } });
 export const EARNS = [top('n01', 0, '勤労収入', '💼', 23, [{ id: 'n01-1', name: '給与' }, { id: 'n01-2', name: '賞与' }, { id: 'n01-3', name: '手当' }]), top('n02', 1, '金融収入', '🏦', 30, [{ id: 'n02-1', name: '利息' }, { id: 'n02-2', name: '配当・分配金' }]),
   top('n03', 2, '公的給付', '🏛️', 21, [{ id: 'n03-1', name: '特別給付金' }]), top('n04', 3, '保険金', '🛡️', 29, [{ id: 'n04-1', name: '海外旅行保険', subs: [{ id: 'n04-1-1', name: '治療費用' }, { id: 'n04-1-2', name: '遅延見舞金' }] }]),
-  top('n05', 4, '奨学金', '🎓', 26, [{ id: 'n05-1', name: '給付型' }, { id: LOAN_ID, name: '貸与型' }])];
+  top('n05', 4, '奨学金', '🎓', 26, [{ id: 'n05-1', name: '給付型' }, { id: LOAN_ID, name: '貸与型' }]), top(GIFT_ID, 5, '仕送り', '📮', 27)];
 export const INTEREST = 'n02-1';
 // 1段だけだったころの収入の種類と、今のカテゴリ
 const EARN_OLD = { salary: ['n01', 'n01-1'], bonus: ['n01', 'n01-2'], interest: ['n02', INTEREST], dividend: ['n02', 'n02-2'], benefit: ['n03'] };

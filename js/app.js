@@ -84,9 +84,11 @@ const catOf = (id) => S.catMap().get(id) || FLOWS[id];
 // カテゴリごとの集計に使う支出。現金収支では、返済などを、カテゴリとは別のものとして足す
 const flows = (tx, r) => { if (!cashView()) return tx; const es = W.entries().filter((e) => e.side === 'tx'); return [...tx.map((t) => ((t.refund ? lentIn() : t.flow) ? { ...t, orig: t, categoryId: flowId(t), genreId: null, subId: null } : t)), ...(r ? L.inRange(es, r) : es).map((e) => ({ ...e, orig: e, categoryId: flowId(e), genreId: null, subId: null, marks: [] }))]; };
 // 分析に使う収入。引き出しは、利息の分だけを実収入のカテゴリに入れる。現金収支では、借入なども別に足す
+const giftPick = () => ui.an === 'trend' && !!ui.trendCat && !!S.node(ui.trendCat)?.path.includes(S.giftNode()?.id);
 const earnings = () => W.entries().flatMap((e) => {
   const one = (o) => ({ ...e, genreId: null, subId: null, marks: [], place: e.payer || (e.entry === 'income' ? '' : W.entryName(e)), ...o, orig: e, entry: null, inc: true, excluded: false }), cash = cashView();
-  if (e.entry === 'income') return !e.flow ? [one({ categoryId: e.categoryId, genreId: e.genreId, subId: e.subId })] : cash ? [one({ categoryId: 'y-flow' })] : [];
+  if (e.gift && !giftPick()) return []; // 設定で含めない仕送り。推移でそのカテゴリを選んだときだけ出す
+  if (e.entry === 'income') return !e.flow || e.gift ? [one({ categoryId: e.categoryId, genreId: e.genreId, subId: e.subId })] : cash ? [one({ categoryId: 'y-flow' })] : [];
   if (e.side !== 'income') return [];
   if (e.moved === undefined) return cash ? [one({ categoryId: 'y-borrow' })] : [];
   return [...(e.amount !== e.moved ? [one({ ...S.interestIn(), amount: e.amount - e.moved })] : []), ...(cash ? [one({ categoryId: 'y-back', amount: e.moved })] : [])];
@@ -192,7 +194,7 @@ const views = {
     if (ui.an === (isIn() ? 'mark' : 'about')) ui.an = 'cat';
     const tabs = h`<div class="seg" role="group" aria-label="分析するもの">${[['out', '支出'], ['in', '収入'], ['pl', '収支'], ['asset', '資産']].map(([v, l]) => h`<button data-a="side" data-v="${v}" aria-pressed="${String((ui.side || 'out') === v)}">${l}</button>`)}</div>${W.trends[ui.side] ? '' : seg('an', ui.an, [['cat', 'カテゴリ'], ['trend', '推移'], ['year', '年間表'], ['by', isIn() ? '支払元' : 'お店'], isIn() ? ['about', '名目'] : ['mark', 'タグ']])}`;
     // 上の2段（見方、分析するもの）は、何を選んでも同じ位置に出す
-    return h`${head('分析')}${viewSeg()}${tabs}${W.trends[ui.side] ? W.trends[ui.side]() : h`${isIn() ? h`<div class="filters two in">${incFilters('anPayer', 'anAbout')}</div>` : ''}${analysis[ui.an]()}`}`;
+    return h`${head('分析')}${viewSeg()}${tabs}${W.trends[ui.side] ? W.trends[ui.side]() : h`${isIn() ? h`<div class="filters two in">${incFilters('anPayer', 'anAbout')}</div>` : ''}${analysis[ui.an]()}${isIn() && !giftPick() ? W.giftSum(ui.an === 'year' ? L.yearRange(ui.year, firstMonth()) : ui.an !== 'trend' ? spanRange() : ui.trend === 'year' ? null : { start: L.periodRange(months12()[0]).start, end: L.periodRange(ui.period).end }) : ''}`}`;
   },
   recurring() {
     const rs = S.recurring(), ms = S.reminders(), due = new Set(S.pending().map((r) => r.id)), place = (r) => { const n = S.node(r.subId || r.genreId || r.categoryId); return n ? n.path.map((x) => S.node(x).name).join(' › ') : '未分類'; };
@@ -210,7 +212,8 @@ const views = {
       ${item('recurring', 'repeat', '繰り返し', '家賃などの自動記録と、毎月の入力のリマインド')}${item('categories', 'tag', 'カテゴリ', '支出と収入の、大・中・小カテゴリの編集')}${item('marks', 'tag', '集計タグ', 'カテゴリとは別に、横断して集計する')}</div></section>
       <section class="card"><div class="rows"><label class="row"><span class="ico svg">${icon('cal')}</span><span class="mid"><span class="t">年の区切り</span><span class="s">分析の年の範囲</span></span><select class="inp" style="width:auto" data-i="yearType">${[['calendar', '暦年（1月〜12月）'], ['fiscal', '年度（4月〜翌3月）']].map(([v, l]) => h`<option value="${v}" ${(firstMonth() === 4) === (v === 'fiscal') && 'selected'}>${l}</option>`)}</select></label></div></section>
       <section class="card"><h2>立替払いの数え方</h2><p class="sub" style="margin:6px 0 12px">立替払いを「現金収支」と「預金・現金」に含めるかどうかを選びます。「実収支」には、どちらでも含めません。</p><div class="seg" role="group" aria-label="立替払いの数え方" style="margin-bottom:10px">${[['', '含めない'], ['1', '含める']].map(([v, l]) => h`<button data-a="lent-cash" data-v="${v}" aria-pressed="${String((S.setting('lentCash') === true) === !!v)}">${l}</button>`)}</div><p class="sub">${S.setting('lentCash') === true ? '立替払いも支出として合計やグラフに出し、預金・現金から引きます。戻った分は記録しないので、預金・現金は、立替払いの分だけ実際より少なくなっていきます。' : '同じ額があとで戻るものとみなし、合計は別に出します。'}記録は変わらないので、いつでも切り替えられます。</p></section>
-      <section class="card"><div class="rows">${item('bank', 'bank', '過去の収入を入れる', '通帳のCSVから取り込みます')}${item('bulk', 'flow', '資産・未払いをCSVで入れる', '株式、定期預金、債券、貸したお金、未払い、借金の、最初の額と、年末や変わった日の額')}${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
+      <section class="card"><h2>${S.giftNode()?.name || '仕送り'}を収入に含める</h2><p class="sub" style="margin:6px 0 12px">収入と収支の合計やグラフに、仕送りを含めるかどうかを選びます。</p><div class="seg" role="group" aria-label="仕送りを収入に含める" style="margin-bottom:10px">${[['', '含める'], ['1', '含めない']].map(([v, l]) => h`<button data-a="gift-out" data-v="${v}" aria-pressed="${String(S.giftOut() === !!v)}">${l}</button>`)}</div><p class="sub">${S.giftOut() ? '仕送りは合計から除き、別に出します。履歴の記録と、預金・現金、純資産の額は変わりません。' : 'ほかの収入と同じように数えます。'}</p></section>
+      <section class="card"><div class="rows">${item('bank', 'bank', '過去の収入を入れる', '通帳のCSVから取り込みます')}${item('bulk', 'flow', '資産・未払いをCSVで入れる', '株式や定期預金、未払い、借金など')}${item('tidy', 'tag', 'Claudeで過去の記録を整理', 'お店と品目の一覧をコピーし、整理案を読み込みます')}</div></section>
       <section class="card"><div class="rows">${item('transfer', 'swap', '保存と受け渡し', `ファイルへの保存・読み込みと、${S.isMac ? 'iPhone' : 'Mac'}との受け渡し`)}</div></section>`;
   },
   marks() {
@@ -330,7 +333,7 @@ function histBody() {
   const rest = new Map(), add = (name, v) => v && rest.set(name, (rest.get(name) || 0) + v);
   for (const t of tx) {
     if (!t.entry) { if (!t.excluded && (t.refund || t.flow)) add(t.refund ? REFUND.wait : '実支出に入れない記録', -t.amount); }
-    else if (t.entry === 'income') { if (t.flow) add('実収入に入れない記録', t.amount); } else if (sideOf(t)) add(t.sumName || splitName(t.split), sideOf(t) === 'tx' ? -t.amount : t.moved ?? t.amount);
+    else if (t.entry === 'income') { if (t.flow) add(t.gift ? S.giftNode()?.name || '仕送り' : '実収入に入れない記録', t.amount); } else if (sideOf(t)) add(t.sumName || splitName(t.split), sideOf(t) === 'tx' ? -t.amount : t.moved ?? t.amount);
   }
   const due = tx.reduce((n, t) => (isReal(t) && t.due ? n + t.amount : n), 0), rin = realIn(tx), out = realOut(tx);
   const sum = h`<div class="sum num">${ui.refund ? h`<p>全期間の「${splitName(ui.refund)}」 ${tx.length.toLocaleString()}件　合計 ${yen(tx.reduce((n, t) => n + t.amount, 0))}</p>` : h`<p>${search ? h`<span>全期間 ${tx.length.toLocaleString()}件</span>` : ''}${rin || onlyIn() ? h`<span>実収入 <b class="amt plus">${L.signed(rin)}</b></span>` : ''}${onlyIn() ? '' : h`<span>実支出 <b>${L.signed(-out)}</b>${due ? `（うち未払い ${yen(due)}）` : ''}</span>`}</p>${rest.size ? h`<p class="sub">ほかに${[...rest].map(([k, v]) => h` <span class="nb">${k} ${L.signed(v)}</span>`)}</p>` : ''}`}</div>`;
@@ -565,6 +568,7 @@ function changeRow({ id, kind, how, now, was }) {
   if (id === 'setting-refundOnce') return h`<div class="row"><span class="mid"><span class="t">出張の記録をまとめて「立替払い」にした印</span></span></div>`;
   if (id.startsWith('setting-trip-')) { const t = S.txs().find((x) => x.id === id.slice(13)); return h`<div class="row"><span class="mid"><span class="t wrap">出張の記録を「${now.value === 'lent' ? '立替払い' : '実支出のまま'}」に決めた印</span>${t ? h`<span class="s">${t.date.replace(/-/g, '/')}　${catNames(t)}</span>` : ''}</span>${t ? h`<span class="amt num">${yen(t.amount)}</span>` : ''}</div>`; }
   if (id === 'setting-lentCash') return h`<div class="row"><span class="mid"><span class="t">立替払いの数え方: 現金収支に${now.value ? '含める' : '含めない'}</span></span></div>`;
+  if (id === 'setting-giftOut') return h`<div class="row"><span class="mid"><span class="t">仕送りの数え方: 収入に${now.value ? '含めない' : '含める'}</span></span></div>`;
   if (id === 'setting-refundFee') return h`<div class="row"><span class="mid"><span class="t">参加費の記録をまとめて「立替払い」にした印</span></span></div>`;
   if (id === 'setting-loanSeen' || id === 'setting-loanKeep') return h`<div class="row"><span class="mid"><span class="t wrap">${id === 'setting-loanSeen' ? '借入を「奨学金 › 貸与型」に移した知らせを確認した印' : '奨学金の返済と思われる支出を、支出のまま残すことにした印'}</span></span></div>`;
   if (id === 'setting-slipKeep') return h`<div class="row"><span class="mid"><span class="t wrap">源泉徴収票との差として足した給与を残すことにした印</span></span></div>`;
@@ -907,6 +911,7 @@ const actions = {
     render(true); if (form === f) { drawSheet(); $('.sh-body', sheet).scrollTop = 0; }
   },
   'trip-again': () => { form.skip.clear(); drawSheet(); },
+  'gift-out': async (d) => { await S.setSetting('giftOut', !!d.v); render(true); },
   'lent-cash': async (d) => { await S.setSetting('lentCash', !!d.v); render(true); },
   fuel: () => openSheet({ kind: 'fuel', ...S.fuelTargets(), picks: new Map(), max: 100 }),
   'fuel-pick': (d) => { form.picks.get(d.id) === d.v ? form.picks.delete(d.id) : form.picks.set(d.id, d.v); drawSheet(); },
