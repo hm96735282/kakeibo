@@ -563,7 +563,8 @@ function vanished(rows, ctx) {
         had: true,
         gone: true,
         touched: data.csv !== mark(data),
-        recs: [{ id, kind: 'tx', data, deleted: true }],
+        // lapsed は、本人ではなく取り込みで消した印。また分けたときは、確かめずに戻す
+        recs: [{ id, kind: 'tx', data: { ...data, lapsed: true }, deleted: true }],
       };
     });
 }
@@ -647,7 +648,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     const r = ctx.record(it.id);
     it.had = !!r && !r.deleted;
     if (it.had) continue;
-    if (r?.deleted) {
+    if (r?.deleted && !r.data.lapsed) {
       it.ask = '前に取り込んだあと、家計簿で削除した記録です';
       continue;
     }
