@@ -106,6 +106,7 @@ Object.assign(submits, {
       ...(f.recurringId && { recurringId: f.recurringId }),
       ...(f.incomeId && { incomeId: f.incomeId }),
       ...(f.importId && { importId: f.importId }),
+      ...(f.ref && { ref: f.ref }), // CSVの記録ID
     });
     if (f.over) {
       closeSheet();
@@ -159,7 +160,7 @@ Object.assign(actions, {
     else return go();
   },
   'dup-tx': () => {
-    const { id, createdAt, recurringId, importId, incomeId, refundSet, ...o } = form;
+    const { id, createdAt, recurringId, importId, incomeId, ref, refundSet, ...o } = form;
     openSheet({ ...o, refundSet: !!o.refund, date: inputDate() });
     toast('複製しました。内容を確認して保存してください');
   },

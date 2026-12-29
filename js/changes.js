@@ -93,6 +93,7 @@ const SETTINGS = {
   refundOnce: () => '出張の記録をまとめて「立替払い」にした印',
   refundFee: () => '参加費の記録をまとめて「立替払い」にした印',
   backKeep: () => '以前の「立替の戻り」を残すことにした印',
+  csvCats: (v) => `CSVで入れるときに代わりに使うカテゴリ: ${Object.keys(v).length}件`,
   fuelOnce: () => 'ガソリンの記録を車とバイクに分け終えた印',
 };
 const LONG = {

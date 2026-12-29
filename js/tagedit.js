@@ -143,16 +143,22 @@ function maker(list, type, icon, order) {
   };
   return { made, find };
 }
+// 並びの最後に足すときの順番
+const last = (kids, made) => Math.max(-1, ...kids.map((x) => (recs.get(x.id) || made.find((m) => m.id === x.id))?.data.order ?? 0)) + 1;
 // changes: [{ ids: 記録のID, path: [大, 中, 小の名前] }]。ないカテゴリは作り、記録のタグと合わせて1回で書き込む
 export function applyTidy(changes) {
-  const last = (kids, made) => Math.max(-1, ...kids.map((x) => (recs.get(x.id) || made.find((m) => m.id === x.id))?.data.order ?? 0)) + 1,
-    { made, find } = maker(categories(), 'payment', '🏷️', last),
+  const { made, find } = maker(categories(), 'payment', '🏷️', last),
     picks = new Map();
   for (const { ids, path } of changes) {
     const to = find(path);
     ids.forEach((id) => picks.set(id, to));
   }
   return change([...made, ...retag(picks)]);
+}
+// 取り込んだ支出のカテゴリのうち、まだないものを作る記録と、名前の並びごとのIDを返す。paths: [[大, 中, 小の名前]]
+export function spendMaker(paths) {
+  const { made, find } = maker(categories(), 'payment', '🏷️', last);
+  return { ids: paths.map(find), made };
 }
 // 取り込んだ収入のカテゴリのうち、まだないものを作る記録と、名前の並びごとのIDを返す。paths: [[大, 中, 小の名前]]
 export function earnMaker(paths) {

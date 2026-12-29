@@ -2,12 +2,17 @@
 //
 // 記録のIDは「csv-区分-日付-金額-名前-相手-連番」。同じ行を読み直すと同じIDになり、二重にならない。
 // 前からある記録（手で入れたもの、以前の形のCSVで入れたもの）とは、区分・日付・金額で照らし合わせ、同じものがあれば本人が選ぶまで入れない
+//
+// ほかのアプリ（カーライフ）が書き出したCSVの支出には、記録IDの列がある。記録の ref に覚え、日付・金額・名前が変わっても同じ記録を直す。
+// 1件を分けた行は「元の記録ID~分けた名前」。分け方が変わってなくなった行は、家計簿からも消す
 import * as M from './money.js';
 import { FAR, isDate, nameKey, sum } from './lib.js';
 import { ACCT, ACCT_WORDS, acctOfWord, formOf, isNisa } from './names.js';
 import { findPath } from './tags.js';
 
 export const COLS = ['日付', '区分', '金額', '名前', '相手', 'カテゴリ', '口座', '売った数', '売る前の数', 'メモ'];
+// あれば読む列。支出だけで使い、ひな形には出さない
+export const MORE = { ref: '記録ID', marks: '集計タグ' };
 const KEYS = ['date', 'kind', 'amount', 'name', 'who', 'cat', 'acct', 'sold', 'held', 'memo'],
   MUST = ['日付', '区分', '金額'];
 const INFO = '説明',
@@ -134,6 +139,8 @@ export const KINDS = {
     eg: ['2024/09/30', 115000, 'みほん全世界株式', '', '', 'NISA成長投資枠'],
   },
 };
+// 支出の区分。同じ記録のまま、互いに変えられる
+const SPEND = Object.keys(KINDS).filter((k) => KINDS[k].type === 'tx');
 // 楽天証券の報告書だけから作る、株数だけが増える行。ひな形には出さない
 const SHARES = { type: 'shares' };
 const defOf = (kind) => KINDS[kind] || SHARES;
@@ -252,8 +259,10 @@ export function parse(text) {
   if (top < 0) throw new Error(wrongForm(all));
   if (all[top].some((c) => same(c, '入金'))) throw new Error(wrongForm(all));
   const at = COLS.map((l) => all[top].findIndex((c) => same(c, l))),
-    unknown = all[top].map((c) => c.trim()).filter((c) => c && !COLS.some((l) => same(l, c))),
+    more = Object.entries(MORE).map(([k, l]) => [k, all[top].findIndex((c) => same(c, l))]),
+    unknown = all[top].map((c) => c.trim()).filter((c) => c && ![...COLS, ...Object.values(MORE)].some((l) => same(l, c))),
     rows = [],
+    lines = new Map(),
     count = new Map();
   let skipped = 0;
   all.slice(top + 1).forEach((r, i) => {
@@ -264,6 +273,11 @@ export function parse(text) {
       return;
     }
     const row = { line: top + 2 + i, raw, ...readRow(raw) };
+    readMore(row, Object.fromEntries(more.filter(([, n]) => n >= 0).map(([k, n]) => [k, (r[n] || '').trim()])));
+    if (row.ref) {
+      if (lines.has(row.ref)) (row.why ??= []).push(`記録ID「${row.ref}」が、${lines.get(row.ref)}行目にもあります`);
+      else lines.set(row.ref, row.line);
+    }
     if (!row.why) {
       const k = [row.kind, row.v.date, row.v.amount, nameKey(row.v.name || ''), nameKey(row.v.who || '')].join('-'),
         n = (count.get(k) || 0) + 1;
@@ -273,6 +287,23 @@ export function parse(text) {
     rows.push(row);
   });
   return { rows, skipped, unknown };
+}
+// 記録IDと集計タグ。列がなければ何もしない。集計タグの列だけがあって空なら、付けない（marks は空の一覧）
+function readMore(row, x) {
+  if (!SPEND.includes(row.kind)) {
+    const l = Object.keys(x).filter((k) => x[k]);
+    if (row.kind && l.length) row.extra = [...(row.extra || []), ...l.map((k) => MORE[k])];
+    return;
+  }
+  if (x.ref) {
+    if (x.ref.length > 100 || /[\s\p{C}]/u.test(x.ref)) (row.why ??= []).push('記録IDを読めません。100文字までで、空白を入れずに書いてください');
+    else row.ref = x.ref;
+  }
+  if (x.marks !== undefined)
+    row.v.marks = x.marks
+      .split(/[、，,;；\n]/)
+      .map((m) => m.trim())
+      .filter(Boolean);
 }
 function readRow(raw) {
   const kind = kindOf(raw.kind);
@@ -305,6 +336,7 @@ function readRow(raw) {
       .split(/[>＞›]/)
       .map((x) => x.trim())
       .filter(Boolean);
+  if (v.cat?.length > 3) why.push('カテゴリは「大 > 中 > 小」の3つまでです');
   if (raw.acct && need(kind, 'acct')) {
     v.acct = acctOfWord(Object.keys(ACCT_WORDS).find((k) => same(ACCT_WORDS[k], raw.acct)));
     if (!v.acct) why.push(`口座「${raw.acct}」は使えません。使えるのは、${Object.values(ACCT).join('、')}です`);
@@ -341,7 +373,7 @@ function known(ctx) {
     out = [],
     groups = new Map(),
     fee = (id) => txs.get(`fee-${id}`)?.amount || 0;
-  const add = (id, kind, d, v) => out.push({ id, kind, date: d.date, name: '', who: '', ...v, memo: d.memo || '' });
+  const add = (id, kind, d, v) => out.push({ id, kind, date: d.date, name: '', who: '', ...v, memo: d.memo || '', ref: d.ref });
   for (const t of ctx.txs)
     if (!t.id.startsWith('fee-'))
       add(t.id, t.refund ? '立替払い' : t.due ? '未払い' : '実支出', t, {
@@ -412,12 +444,136 @@ export const near = {
   days: 7,
   add: (map, key, x) => (map.has(key) ? map.get(key).push(x) : map.set(key, [x])),
 };
+// 記録IDのある行が、どの記録に当たるかを決める。覚えた記録IDで探し、なければ、記録IDのなかったCSVで入れた同じ行を引き継ぐ
+function resolve(rows, ctx) {
+  const id = new Map(),
+    taken = new Set(),
+    set = (r, x) => {
+      id.set(r, x);
+      taken.add(x);
+    },
+    refs = rows.filter((r) => r.ref && !r.why),
+    fresh = (r) => `ref-${r.ref}`;
+  for (const r of refs) if (ctx.refs?.has(r.ref)) set(r, ctx.refs.get(r.ref));
+  for (const r of refs) {
+    if (id.has(r)) continue;
+    const old = ctx.record(r.id);
+    set(r, !ctx.record(fresh(r)) && old?.kind === 'tx' && !old.data.ref && !taken.has(r.id) ? r.id : fresh(r));
+  }
+  return rows.map((r) => ({ ...r, ...(id.has(r) ? { id: id.get(r) } : taken.has(r.id) && { id: `${r.id}-b` }) }));
+}
+// 支出のカテゴリのうち、家計簿にないもの。前に選んだカテゴリ（catMemo）、画面で選んだカテゴリ（catPicks）、新しく足すカテゴリ、のどれかにする
+function spendPaths(rows, ctx) {
+  const list = new Map(),
+    leafs = new Map(),
+    keyOf = (path) => nameKey(path.join('>'));
+  for (const { v } of rows) {
+    const key = keyOf(v.cat);
+    if (leafs.has(key)) continue;
+    const { ids, missing } = findPath(ctx.cats, v.cat);
+    leafs.set(key, missing.length ? null : ctx.pathOf(ids.at(-1)));
+    if (!missing.length) continue;
+    const pick = ctx.catPicks?.get(key) ?? ctx.catMemo?.[key] ?? '',
+      path = pick ? ctx.pathOf(pick) : [];
+    list.set(key, { key, name: v.cat.join(' > '), path: v.cat, to: path.length ? path.at(-1) : '', n: 0, set: !!ctx.catPicks?.has(key) });
+    if (path.length) leafs.set(key, path);
+  }
+  const add = [...list.values()].filter((x) => !x.to),
+    made = add.length ? ctx.spendMaker(add.map((x) => x.path)) : { ids: [], made: [] };
+  add.forEach((x, i) => leafs.set(x.key, made.ids[i]));
+  return { list, made: made.made, tagsOf: (path) => leafs.get(keyOf(path)), of: (path) => list.get(keyOf(path)) };
+}
+// 集計タグの名前から、今あるタグを探す。「車 > 1号車」のように、個別のタグも書ける
+function markFinder(groups = []) {
+  const m = new Map();
+  for (const g of groups) if (!g.parent) m.set(nameKey(g.name), g.id);
+  for (const g of groups) {
+    const up = groups.find((x) => x.id === g.parent);
+    if (!up) continue;
+    m.set(nameKey(`${up.name}>${g.name}`), g.id);
+    if (!m.has(nameKey(g.name))) m.set(nameKey(g.name), g.id);
+  }
+  return (name) => m.get(nameKey(name.replace(/[＞›]/g, '>')));
+}
+// 手で入れた支出のうち、同じ支払いと思われるもの。日付が数日ずれた同じ金額と、分けて書いた行の合計が同じ金額のものを探す
+const SHIFT = 3;
+function likely(items, olds, used) {
+  const by = new Map(),
+    open = (it) => !it.ask;
+  for (const k of olds) if (SPEND.includes(k.kind) && !used.has(k.id)) near.add(by, k.amount, k);
+  const find = (its, amount, from, to) =>
+    (by.get(amount) || [])
+      .map((k) => ({ k, gap: gapDays(k.date, its[0].v) }))
+      .filter(
+        ({ k, gap }) =>
+          !used.has(k.id) &&
+          gap >= from &&
+          gap <= to &&
+          its.every((it) => !(it.ref && k.ref) && (k.kind === it.kind || (it.kind === '未払い' && k.kind === '実支出'))) &&
+          // 記録IDのない行は、同じ金額がよくあるので、名前かお店も同じものに限る
+          (its.length > 1 || its[0].ref || ['name', 'who'].some((c) => k[c] && same(k[c], its[0].v[c] || ''))),
+      )
+      .sort((a, b) => a.gap - b.gap)[0]?.k;
+  const say = (k) => `${[slash(k.date), k.name, k.who, k.cat].filter(Boolean).join('・')}`;
+  // 1件を分けた行（記録IDの「~」の前が同じ）、同じ日・同じお店の行、の順に合計を見る
+  const together = (from, to) => {
+    for (const [keyOf, word] of [
+      [(it) => it.ref && `${it.v.date}|${baseRef(it.ref)}`, '分けて書いた'],
+      [(it) => it.v.who && `${it.v.date}|${nameKey(it.v.who)}`, '同じ日・同じ相手の'],
+    ]) {
+      const sets = new Map();
+      for (const it of items) if (open(it) && keyOf(it)) near.add(sets, keyOf(it), it);
+      for (const its of sets.values()) {
+        const total = sum(its.map((it) => it.v.amount)),
+          k = its.length > 1 && total && find(its, total, from, to);
+        if (!k) continue;
+        used.add(k.id);
+        for (const it of its) it.ask = `${word}${its.length}行の合計（${nice(total)}）と同じ金額の記録がもうあります（${say(k)}）`;
+      }
+    }
+  };
+  together(0, 0);
+  for (let d = 1; d <= SHIFT; d++)
+    for (const it of items) {
+      const k = open(it) && find([it], it.v.amount, d, d);
+      if (!k) continue;
+      used.add(k.id);
+      it.ask = `日付が${d}日違う、同じ金額の記録がもうあります（${say(k)}）`;
+    }
+  together(1, SHIFT);
+}
+const baseRef = (ref) => ref.split('~')[0];
+// 1件を分けた行のうち、前に取り込んだあと、CSVからなくなったもの
+function vanished(rows, ctx) {
+  const refs = new Set(rows.map((r) => r.ref).filter(Boolean)),
+    bases = new Set([...refs].map(baseRef)),
+    paid = new Set(ctx.moves.map((m) => m.assetId));
+  return [...(ctx.refs || [])]
+    .filter(([ref, id]) => !refs.has(ref) && bases.has(baseRef(ref)) && ctx.record(id)?.kind === 'tx' && !ctx.record(id).deleted && !paid.has(id))
+    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+    .map(([ref, id], i) => {
+      const { data } = ctx.record(id);
+      return {
+        line: -1 - i,
+        id,
+        ref,
+        raw: {},
+        kind: data.refund ? '立替払い' : data.due ? '未払い' : '実支出',
+        v: { date: data.date, amount: data.amount, name: data.item, who: data.place, cat: ctx.catOf(data), memo: data.memo },
+        had: true,
+        gone: true,
+        touched: data.csv !== mark(data),
+        recs: [{ id, kind: 'tx', data, deleted: true }],
+      };
+    });
+}
 // 行ごとの扱いを決める。st: new 新しく入る / change 変える / same 取り込み済み / check 本人が選ぶまで入れない / bad 入れられない
-// ctx: { start, today, now, rate, txs, incomes, assets, moves, record(id), cats, earns, loan（貸与型のカテゴリのID）, pathOf, catOf, earnMaker }
+// ctx: { start, today, now, rate, txs, incomes, assets, moves, record(id), cats, earns, loan（貸与型のカテゴリのID）, pathOf, catOf, earnMaker, spendMaker,
+//   groups（集計タグの一覧）, refs（記録ID → 記録のID。消した記録も含む）, catMemo・catPicks（家計簿にない支出のカテゴリ → 代わりに使うカテゴリのID） }
 // 楽天証券の報告書から作った行（rakuten.js）には、deal: true と、結び付ける資産のID（asset）、報告書での銘柄の名前（aka）が付く
 // picks: 行番号 → 入れるかどうか（本人が選んだもの）。banned: 行番号 → 入れると、ほかの記録と合わなくなる理由
 export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
-  const items = rows.map((r) => ({ ...r, st: r.why ? 'bad' : '' })),
+  const items = resolve(rows, ctx).map((r) => ({ ...r, st: r.why ? 'bad' : '' })),
     fail = (it, w) => {
       it.st = 'bad';
       it.on = false;
@@ -434,6 +590,12 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     paths = [...new Map(incomes.map((it) => [nameKey(it.v.cat.join('>')), it.v.cat])).entries()],
     earn = ctx.earnMaker(paths.map(([, p]) => p)),
     tagsFor = new Map(paths.map(([k], i) => [k, earn.ids[i]]));
+  const spends = spendPaths(
+      ok.filter((it) => !it.st && defOf(it.kind).type === 'tx' && !it.v.leaf),
+      ctx,
+    ),
+    markOf = markFinder(ctx.groups),
+    noMarks = new Set();
   // 1. 前からある記録のうち、区分・日付・金額が同じもの。1件ずつ割り当てる
   const olds = known(ctx).filter((k) => !mine.has(k.id)),
     pool = new Map(),
@@ -445,7 +607,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     keyOf = (kind, d, n) => `${kind}|${d}|${n}`;
   for (const k of olds) for (const n of new Set([k.amount, k.net, k.all])) if (n !== undefined) put(keyOf(k.kind, k.date, n), k);
   const twin = (kind, it) => {
-    const l = (pool.get(keyOf(kind, it.v.date, it.v.amount)) || []).filter((k) => !used.has(k.id)),
+    const l = (pool.get(keyOf(kind, it.v.date, it.v.amount)) || []).filter((k) => !used.has(k.id) && !(it.ref && k.ref)),
       k =
         l.find((x) => same(x.name, it.v.name || '') && same(x.who, it.v.who || '')) || l.find((x) => same(x.name, it.v.name || '')) || l[0];
     if (k) used.add(k.id);
@@ -505,13 +667,18 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
       (it.v.name || it.v.who) &&
       olds.find(
         (o) =>
-          o.kind === it.kind && o.date === it.v.date && !used.has(o.id) && same(o.name, it.v.name || '') && same(o.who, it.v.who || ''),
+          !(it.ref && o.ref) && o.kind === it.kind && o.date === it.v.date && !used.has(o.id) && same(o.name, it.v.name || '') && same(o.who, it.v.who || ''),
       );
     if (near) {
       used.add(near.id);
       it.ask = `同じ日・同じ名前で、金額が違う記録があります（${nice(near.amount)}）`;
     }
   }
+  likely(
+    ok.filter((it) => !it.st && !it.had && !it.ask && !it.v.deal && SPEND.includes(it.kind) && it.v.amount),
+    olds,
+    used,
+  );
   for (const it of ok) if (!it.st) it.on = it.had || (picks.get(it.line) ?? !it.ask);
   // 2. このCSVの記録をいったん外した帳簿に、日付の順に入れていく
   const mineAll = (id) => mine.has(id),
@@ -605,6 +772,8 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     if (was && was.kind === kind && PLAIN(was.data) === PLAIN(d)) return;
     (it.recs ??= []).push({ id, kind, data: d });
     if (was && was.data.csv !== mark(was.data)) it.touched = true;
+    // 記録IDのあるCSVで更新してきた記録を、前の古いCSVで黙って戻さない
+    else if (was?.data.ref && !it.ref) it.older = it.touched = true;
   };
   const label = (a) => (a.type === 'stock' ? `${a.name}（${ACCT[a.acct]}）` : a.name);
   // 名前から、結び付ける相手を探す。同じ名前がいくつもあるときは「国民年金（2024年5月）」のように書いて区別する
@@ -664,15 +833,37 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
       memo = v.memo || '',
       extra = { ...(v.who && { place: v.who }), ...(memo && { memo }) };
     if (K.type === 'tx') {
-      const { ids, missing } = v.leaf ? { ids: [v.leaf], missing: [] } : findPath(ctx.cats, v.cat);
-      if (missing.length) {
-        fail(it, `カテゴリ「${v.cat.join(' > ')}」が家計簿にありません`);
+      const was = ctx.record(id),
+        now = was && !was.deleted ? was.data : null,
+        ref = it.ref || now?.ref,
+        path = v.leaf ? ctx.pathOf(v.leaf) : spends.tagsOf(v.cat),
+        ids = v.marks?.map((n) => [n, markOf(n)]);
+      if (was && !was.deleted && was.kind !== 'tx') {
+        fail(it, '家計簿では、支出ではない記録になっています');
         continue;
       }
+      if (now?.due && !K.due && ctx.moves.some((m) => m.assetId === id)) {
+        fail(it, '家計簿に、この未払いを払った記録があります。区分は「未払い」のままにしてください');
+        continue;
+      }
+      if (K.due) {
+        it.to = id;
+        it.name = v.name;
+      }
+      const alt = !v.leaf && spends.of(v.cat);
+      if (alt) {
+        alt.n++;
+        if (alt.to) it.info = `カテゴリは「${ctx.catOf({ tags: path }).join(' › ')}」にします`;
+        else it.news = spends.made.filter((m) => path.includes(m.id));
+      }
+      for (const [n, x] of ids || []) if (!x) noMarks.add(n);
+      // 集計タグの列がないCSVでは、今付いている集計タグを残す
+      const marks = ids ? [...new Set(ids.map(([, x]) => x).filter(Boolean))] : (now?.tags || []).filter((x) => ctx.record(x)?.data.group);
       make(it, id, 'tx', {
         type: 'payment',
         ...base,
-        tags: ctx.pathOf(ids.at(-1)),
+        tags: [...path, ...marks],
+        ...(ref && { ref }),
         place: v.who || '',
         item: v.name || '',
         memo,
@@ -940,11 +1131,25 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     if (it.had) {
       it.st = !it.recs?.length ? 'same' : it.touched ? 'check' : 'change';
       if (it.touched) {
-        it.ask = '取り込んだあとに、家計簿で直した記録です。チェックを付けると、CSVの内容に変えます';
+        it.ask = it.older
+          ? '記録IDのあるCSVで取り込んだ記録で、内容が違います。チェックを付けると、このCSVの内容に戻します'
+          : '取り込んだあとに、家計簿で直した記録です。チェックを付けると、CSVの内容に変えます';
         it.on = picks.get(it.line) ?? false;
       }
+      // 支出は、内容を変える行のチェックを外せる。ほかの区分は、残りの計算がほかの行とつながっているので外せない
+      if (it.st === 'change' && defOf(it.kind).type === 'tx') it.on = picks.get(it.line) ?? true;
       if (it.st === 'same') it.on = false;
     } else it.st = it.ask ? 'check' : 'new';
+  }
+  // 分け方が変わってなくなった行は、同じ記録のほかの行をすべて取り込むときだけ消す。そうしないと、金額が抜けるか二重になる
+  for (const it of vanished(rows, ctx)) {
+    const kin = items.filter((x) => !x.gone && x.ref && baseRef(x.ref) === baseRef(it.ref)),
+      whole = kin.every((x) => x.st === 'same' || x.on);
+    it.st = it.touched || !whole ? 'check' : 'gone';
+    it.on = picks.get(it.line) ?? it.st === 'gone';
+    if (it.st === 'check')
+      it.ask = `CSVでは分け方が変わり、この行がなくなりました。チェックを付けると、家計簿から消します${it.touched ? '（家計簿で直した記録です）' : ''}`;
+    items.push(it);
   }
   const list = items.filter((it) => it.on && it.recs).flatMap((it) => it.recs),
     news = new Map(
@@ -954,7 +1159,8 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
         .map((m) => [m.id, m]),
     );
   // 新しいカテゴリの親も一緒に足す
-  for (const m of [...earn.made].reverse()) if ([...news.values()].some((n) => n.data.parent === m.id)) news.set(m.id, m);
+  const made = [...earn.made, ...spends.made];
+  for (const m of [...made].reverse()) if ([...news.values()].some((n) => n.data.parent === m.id)) news.set(m.id, m);
   for (const r of folds) out.set(r.id, r);
   for (const r of list) out.set(r.id, { id: r.id, kind: r.kind, data: r.data, ...(r.deleted && { deleted: true }) });
   // 報告書での銘柄の名前を、資産に覚えさせる。次からは、家計簿で名前を変えても結び付く
@@ -965,12 +1171,20 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     if (r && !r.deleted && r.kind === 'asset' && names.length > (r.data.aka || []).length)
       out.set(it.v.asset, { id: it.v.asset, kind: 'asset', data: { ...r.data, aka: names } });
   }
+  // 家計簿にない支出のカテゴリを、どのカテゴリにしたかを覚える。あとで名前や場所を変えても、読み直したときに同じカテゴリになる
+  const catMemo = { ...ctx.catMemo };
+  for (const x of spends.list.values())
+    if (items.some((it) => it.on && it.recs && it.kind && !it.gone && it.v.cat && spends.of(it.v.cat) === x)) catMemo[x.key] = spends.tagsOf(x.path).at(-1);
+  if (out.size && JSON.stringify(catMemo) !== JSON.stringify(ctx.catMemo || {}))
+    out.set('setting-csvCats', { id: 'setting-csvCats', kind: 'setting', data: { value: catMemo } });
   return {
+    paths: [...spends.list.values()].filter((x) => x.n),
+    noMarks: [...noMarks],
     after: ledger(),
     folded,
     items,
-    list: [...earn.made.filter((m) => news.has(m.id)), ...out.values()],
-    cats: [...news.values()].map((m) => m.data.name),
+    list: [...made.filter((m) => news.has(m.id)), ...out.values()],
+    cats: earn.made.filter((m) => news.has(m.id)).map((m) => m.data.name),
   };
 }
 // 残りがないのに引き出した、残りより多く払った、持っていないのに売った、などの記録
