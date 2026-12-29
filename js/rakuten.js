@@ -44,10 +44,10 @@ const account = (v) => {
 // 枠を除いた口座
 const coarse = (acct) => (isNisa(acct) ? 'nisa' : acct);
 const isBond = (v) => /債/.test(tight(v)) && !/投信/.test(tight(v));
-// 「1万口あたり」のような、単価が何口・何円あたりか。株は1株あたり
+// 「１万口あたり」「額面百円あたり」のような、単価が何口・何円あたりか。株は1株あたり
 const perOf = (v, cls) => {
-  const m = /([\d,]+)(万)?/.exec(tight(v));
-  if (m) return readNum(m[1]) * (m[2] ? 10000 : 1);
+  const m = /(\d[\d,]*)?([百千万](?=[口円株])|$|(?=[口円株]))/.exec(tight(v));
+  if (m && (m[1] || m[2])) return (m[1] ? readNum(m[1]) : 1) * ({ 百: 100, 千: 1000, 万: 10000 }[m[2]] || 1);
   return /株/.test(tight(cls)) ? 1 : null;
 };
 const money = (v) => (/円|JPY/.test(flat(v)) ? 'JPY' : /[A-Z]{3}/.exec(flat(v).replace('USドル', 'USD'))?.[0] || '');
@@ -121,15 +121,15 @@ export function readReport(text, file) {
       const cls = tight(cell('cls')),
         name = stockName(cell('name')),
         acct = account(cell('acct')),
-        qty = num(cell('qty')),
+        qty = num(cell('qty')) === null ? null : num(cell('qty')) * (tight(row[t.at.qty + 1]) === '千円' ? 1000 : 1), // 債券は千円単位
         bond = isBond(cls),
         raw = { date: base, kind: ['時価', cls, flat(cell('acct'))].filter((x) => !NONE.test(x)).join('・'), name, amount: flat(cell('value')) };
       let value = num(cell('value')),
         cur = money(row[t.at.value + 1]) || 'JPY',
         info = '';
-      if (/金銭/.test(cls) || !cls) return;
       const r = /([\d.,]+)\s*円\s*\/\s*([A-Z]{3})/.exec(flat(cell('note')));
-      if (r) out.rates[r[2]] = readNum(r[1]);
+      if (r) out.rates[r[2]] = readNum(r[1]); // 外貨のお預り金の行にも、レートがある
+      if (/金銭/.test(cls) || !cls) return;
       if (!name) return bad(`商品等が「${cls}」の行に、銘柄の名前がありません`, raw);
       if (!bond && (acct === 'ippan' || !acct)) return bad(`口座「${flat(cell('acct'))}」は使えません。NISAと特定口座だけを読みます`, raw);
       if (value === null && !NONE.test(tight(cell('value')))) return bad(`評価金額「${raw.amount}」を読めません`, raw);
@@ -148,7 +148,7 @@ export function readReport(text, file) {
       const avg = num(cell('avg')),
         qty = num(cell('qty')),
         cls = cell('cls');
-      if (avg && qty && money(row[t.at.avg + 1]) !== 'USD') out.costs.push({ name: stockName(cell('name')), qty, cost: Math.round((avg * qty) / (/投信/.test(tight(cls)) ? 10000 : 1)) });
+      if (avg && qty && !isBond(cls) && money(row[t.at.avg + 1]) !== 'USD') out.costs.push({ name: stockName(cell('name')), qty, cost: Math.round((avg * qty) / (/投信/.test(tight(cls)) ? 10000 : 1)) });
       return;
     }
     const date = readDate(cell('date')),
