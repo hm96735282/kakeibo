@@ -2,7 +2,7 @@
 import { colorOf, upgrade } from './legacy.js';
 import { nameKey, today } from './lib.js';
 import { duePayments, dueValues, run } from './money.js';
-import { changeKind, goneRecords, isEntry, newerRecords, packRecords, rollbackChanges, unpackRecords } from './pack.js';
+import { changeKind, goneRecords, isEntry, isUnsaved, newerRecords, packRecords, rollbackChanges, unpackRecords } from './pack.js';
 import { exportDue, generateRecurring, pendingReminders, skipId } from './schedule.js';
 import { EARNS, GIFT_ID, INTEREST, LOAN_ID, earnKind, joinTwins, tagView, templateAdditions } from './tags.js';
 
@@ -136,7 +136,7 @@ export async function init() {
     emit('data');
   });
 }
-export const dirtyCount = () => [...recs.values()].filter((r) => r.dirty).length;
+export const dirtyCount = () => [...recs.values()].filter(isUnsaved).length;
 // 自動の書き出しの間隔。端末ごとの設定なので、受け渡しファイルには入れない
 export const freq = () => meta.freq;
 export const setFreq = (v) =>
@@ -320,7 +320,7 @@ function withJoins(rows) {
 }
 async function store(list, quiet) {
   const rows = withJoins(list.map((r) => withBase(r)));
-  const since = rows.some((r) => r.dirty) && !(dirtyCount() && meta.dirtySince) ? Date.now() : meta.dirtySince;
+  const since = rows.some(isUnsaved) && !(dirtyCount() && meta.dirtySince) ? Date.now() : meta.dirtySince;
   await write((s, m) => {
     rows.forEach((r) => s.put(r));
     m.put(since, 'dirtySince');
@@ -371,7 +371,7 @@ export const savedAt = () => meta.savedAt;
 // まだ保存していない変更の一覧。how は changeKind の種類、was は変わる前の内容（控えがなければ undefined）
 export const changes = () =>
   [...recs.values()]
-    .filter((r) => r.dirty)
+    .filter(isUnsaved)
     .map((r) => ({ id: r.id, kind: r.kind, how: changeKind(r, meta.savedAt), now: r.data, was: r.base?.data }));
 // 消した記録や変わる前の記録も、今のカテゴリの名前で表示できるようにする
 export const describe = sorted;
