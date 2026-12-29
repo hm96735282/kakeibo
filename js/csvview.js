@@ -47,6 +47,7 @@ const st = () =>
     reports: null,
     links: new Map(),
     shares: new Map(),
+    prices: new Map(),
   });
 const stored = (list) => list.map((t) => ({ id: t.id, ...S.record(t.id).data }));
 const ctx = () => ({
@@ -67,7 +68,7 @@ const ctx = () => ({
   earnMaker: earnMaker,
 });
 // 楽天証券の報告書は、銘柄の結び付けを変えるたびに行を作り直す
-const made = (u) => (u.reports ? statementRows(u.reports, ctx(), u.links, u.shares) : { rows: u.rows });
+const made = (u) => (u.reports ? statementRows(u.reports, ctx(), u.links, u.shares, u.prices) : { rows: u.rows });
 const decide = (u, m) => (u.reports ? planReports(m, ctx(), u.picks) : plan(m.rows, ctx(), u.picks));
 const md = (d) => d.replace(/-/g, '/');
 // カテゴリを「大 > 中 > 小」の形で並べる。いちばん下の段だけ
@@ -143,6 +144,23 @@ const firstsCard = (list) =>
     (x) =>
       h`<div class="row"><span class="mid"><span class="t wrap">${x.name}</span><span class="s wrap">${[md(x.day), ACCT[x.acct] || '債券', x.exact ? '平均取得単価から計算' : '評価額で仮置き'].join('・')}</span></span><span class="amt num">${yen(x.cost)}</span></div>`,
   )}</div></details></section>`;
+// 評価金額のない銘柄。本人が調べた値段を入れると、その日の時価になる
+const num2 = (n) => n.toLocaleString('ja-JP', { maximumFractionDigits: 2 });
+const askLine = (q) => {
+  const unit = q.per >= 1000 ? '口' : '株',
+    each = q.bond ? `額面${q.per.toLocaleString()}円あたりの値段` : `${q.per === 1 ? '1' : q.per.toLocaleString()}${unit}の値段`,
+    s = q.split?.before > 0 && q.split,
+    cur = q.cur === 'JPY' ? '円' : q.cur;
+  return h`<div class="val"><p class="vh"><b>${q.name}</b><small>${q.bond ? `額面 ${q.qty.toLocaleString()}円` : `${q.qty.toLocaleString()}${unit}`}</small></p>${s ? h`<p class="sub">${md(s.day)}に、1株が${num2((s.before + s.qty) / s.before)}株になりました（${s.before.toLocaleString()}株 → ${(s.before + s.qty).toLocaleString()}株）。</p>` : ''}<label class="field money"><span>${s ? `分割後の、${each}` : each}（${cur}）<small>${md(q.day)}の終値。休みの日なら、その前の営業日</small></span><input data-i="csv-price" data-key="${q.key}" value="${q.text}" inputmode="decimal" autocomplete="off"></label>${
+    q.bad
+      ? h`<p class="sub late">値段を読めません。数字で入れてください</p>`
+      : q.value !== null
+        ? h`<p class="sub">評価額 ${q.cur === 'JPY' ? yen(Math.round(q.value)) : `${q.cur} ${num2(q.value)}`}</p>`
+        : ''
+  }${q.near ? h`<p class="sub ${q.far && 'late'}">${q.far ? '前後の月と大きく違います。分割前の値段か、あとの分割に合わせて直された値段でないか、確かめてください。' : ''}目安: ${md(q.near.day)}の報告書では${s ? '、分割後に直すと' : ''} ${num2(q.near.price)}${cur}</p>` : ''}${q.poor && q.value === null ? h`<p class="sub late">買った記録もない銘柄です。値段を入れるまで、買った額が決まらないので取り込めません。</p>` : ''}</div>`;
+};
+const asksCard = (list) =>
+  h`<section class="card"><h2>値段を入れてください（${list.length.toLocaleString()}件）</h2><p class="sub" style="margin:6px 0 12px">株式分割のあった月などで、報告書に評価単価と評価金額がない銘柄です。その日の値段を調べて入れると、時価として取り込みます。空のままでも、ほかの記録は取り込めます。あとで同じ報告書を読み直すか、「入力」の「時価」から入れられます。</p>${list.map(askLine)}</section>`;
 // お金が動かず、株数だけが増えた取引。株式分割か移管かを選ぶ
 const sharesCard = (list) =>
   h`<section class="card"><h2>株数だけが増えた取引</h2><p class="sub" style="margin:6px 0 12px">報告書に金額がなく、株数だけが増えたものです。株式分割は、買った額を変えずに株数だけを足します。他社からの移管で、買った記録が家計簿になければ、前の証券会社で買った日と額を入れてください。何回かに分けて買っていれば、先に「入力」の「株式購入」で1回ずつ記録し、「買った記録は家計簿にある」を選びます。</p>${list.map(
@@ -174,7 +192,7 @@ function reportCards(u, m, p) {
             h`<label class="field"><span>${g.name}（${ACCT[g.acct]}）</span><select data-i="csv-link" data-key="${g.key}">${option('', '新しい銘柄として入れる', g.fresh ? '' : g.asset)}${g.list.map((a) => option(a.id, a.name, g.fresh ? '' : g.asset))}</select></label>`,
         )}</section>`
       : ''
-  }${m.firsts.length ? firstsCard(m.firsts) : ''}${m.shares.length ? sharesCard(m.shares) : ''}<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${files.length <= 3 && 'open'}><summary>読んだファイル（${files.length}件）</summary><div class="rows">${files}</div></details>${cash ? h`<p class="sub" style="margin-top:8px">入金・出金・振替など、口座の残高だけが動く${cash.toLocaleString()}件は使いません。</p>` : ''}${later ? h`<p class="sub" style="margin-top:8px">受渡日が基準日よりあとの${later.toLocaleString()}件は、次の月の報告書から入れます。</p>` : ''}${others.length ? h`<p class="sub" style="margin-top:8px;overflow-wrap:anywhere">使わない表: ${others.join('、')}</p>` : ''}</section>`;
+  }${m.firsts.length ? firstsCard(m.firsts) : ''}${m.shares.length ? sharesCard(m.shares) : ''}${m.asks.length ? asksCard(m.asks) : ''}<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${files.length <= 3 && 'open'}><summary>読んだファイル（${files.length}件）</summary><div class="rows">${files}</div></details>${cash ? h`<p class="sub" style="margin-top:8px">入金・出金・振替など、口座の残高だけが動く${cash.toLocaleString()}件は使いません。</p>` : ''}${later ? h`<p class="sub" style="margin-top:8px">受渡日が基準日よりあとの${later.toLocaleString()}件は、次の月の報告書から入れます。</p>` : ''}${others.length ? h`<p class="sub" style="margin-top:8px;overflow-wrap:anywhere">使わない表: ${others.join('、')}</p>` : ''}</section>`;
 }
 function start(u) {
   return h`${u.error ? h`<section class="card" role="alert"><h2>読み込めませんでした</h2><p class="late" style="margin:6px 0 0;overflow-wrap:anywhere">${u.error}</p></section>` : ''}<section class="card"><h2>1. ひな形を埋める</h2><p class="sub" style="margin:6px 0 12px">収入も支出も資産も、1件を1行に書きます。列はどの区分でも同じです。NumbersやExcelで埋めて、CSVで書き出します。説明と例の行は、残したままでも読み込みません。</p><div class="btns"><button class="btn pri" data-a="csv-template">ひな形を書き出す</button><button class="btn" data-a="csv-list">今ある資産・借金・未払いを書き出す</button></div></section>
@@ -336,19 +354,32 @@ Object.assign(typed, {
   },
 });
 
+// 入力で行が増えたり減ったりしても、選んだチェックは同じ行に残す
+const keepPicks = (fn) => {
+  const u = st(),
+    ids = new Map(made(u).rows.map((r) => [r.line, r.id])),
+    was = new Map([...u.picks].map(([line, on]) => [ids.get(line), on]));
+  fn(u);
+  u.picks = new Map(
+    made(u)
+      .rows.filter((r) => r.id && was.has(r.id))
+      .map((r) => [r.line, was.get(r.id)]),
+  );
+  render(true);
+};
+
 Object.assign(changed, {
+  'csv-price': (el) => keepPicks((u) => u.prices.set(el.dataset.key, el.value.trim())),
   'csv-on': (el) => {
     st().picks.set(Number(el.dataset.line), el.checked);
     render(true);
   },
   'csv-link': (el) => {
-    st().links.set(el.dataset.key, el.value);
-    render(true);
+    keepPicks((u) => u.links.set(el.dataset.key, el.value));
   },
   'csv-share': (el) => {
     const { id, k } = el.dataset;
-    st().shares.set(id, { ...st().shares.get(id), [k]: el.value });
-    render(true);
+    keepPicks((u) => u.shares.set(id, { ...u.shares.get(id), [k]: el.value }));
   },
   csv: onFiles(async (fs) => read(await Promise.all(fs.map(async (f) => ({ name: f.name, text: decode(await f.arrayBuffer()) }))))),
 });

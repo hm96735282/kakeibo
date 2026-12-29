@@ -143,7 +143,7 @@ export function readReport(text, file) {
         cur = money(row[t.at.unit + 1]) || cur;
         info = '評価金額が空なので、数量×評価単価で計算';
       }
-      (bond ? out.bonds : out.holdings).push({ line, name, code: codeIn(cell('name')), acct, qty, value, cur, info });
+      (bond ? out.bonds : out.holdings).push({ line, name, code: codeIn(cell('name')), acct, qty, value, cur, info, per: per || (bond ? 100 : /投信/.test(cls) ? 10000 : 1), blank: value === null });
       return;
     }
     if (t.table === 'cost') {
@@ -233,8 +233,18 @@ export const SHARE_KINDS = {
 // reports: readReport の結果。ctx: plan と同じもの。links: 銘柄（口座と名前）→ 結び付ける資産のID（本人が選んだもの。空なら新しい銘柄）
 // shares: 株数だけが増えた取引のID → { as: SHARE_KINDS のどれか, date: 買った日, cost: 買った額 }（本人が選んだもの）
 // 返すもの: rows（plan に渡す行）、groups（銘柄ごとの結び付け先）、shares（株数だけが増えた取引）、firsts（買った記録がなく、移管として入れる銘柄）、notes（知らせること）、reports（基準日ごとに1つにまとめたもの）、drops（置き換わるので消す、前の時価や移管のID）、olds（ほかの銘柄に移す、前に取り込んだ銘柄のID → 理由）
-export function statementRows(input, ctx, links = new Map(), shares = new Map()) {
+// prices: 評価金額のない銘柄の値段（priceKey → 本人が調べて入れた値段）
+const priceKey = (r, x) => `${r.base}|${nameKey(x.name)}`;
+export function statementRows(input, ctx, links = new Map(), shares = new Map(), prices = new Map()) {
+  // 株式分割のあった月などは、報告書に評価単価も評価金額もない。値段が入っていれば、数を掛けて評価額にする
+  for (const r of input)
+    for (const x of [...r.holdings, ...r.bonds].filter((x) => x.blank)) {
+      const n = readNum(prices.get(priceKey(r, x)));
+      x.value = n > 0 && x.qty ? (n * x.qty) / x.per : null;
+      x.info = x.value === null ? '' : '入力した値段×数量で計算';
+    }
   const notes = [],
+    poor = new Set(), // 値段がないので、移管としての買った額も決められない銘柄
     byBase = new Map(),
     order = [...input].sort((a, b) => (a.base < b.base ? -1 : a.base > b.base ? 1 : 0));
   for (const r of order) {
@@ -546,7 +556,7 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
       guess = sure ? 'split' : fresh ? (had ? 'moved' : 'bought') : '',
       pick = { as: guess, date: d.date, cost: cost ?? Math.round((unitOf(r, d) || 0) * d.qty) ?? '', ...was, ...shares.get(d.id) },
       v = { ...base, amount: 0, name: g.name, acct: d.acct, qty: d.qty, group: g };
-    kinds.push({ id: d.id, name: g.name, acct: d.acct, day: d.date, qty: d.qty, deal: d.deal, before: d.before, hint: cost, ...pick });
+    kinds.push({ k: canon(d.name), base: r.base, id: d.id, name: g.name, acct: d.acct, day: d.date, qty: d.qty, deal: d.deal, before: d.before, hint: cost, ...pick });
     if (pick.as === 'skip') return;
     if (pick.as === 'split' || pick.as === 'moved') {
       push(r, d.line, pick.as === 'split' ? '株式分割' : '移管', { ...v, why: pick.as }, { ...o, info: `株数 +${d.qty.toLocaleString()}` });
@@ -671,7 +681,10 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
           sold = deals.some((d) => d.type === 'sell' || d.type === 'out'),
           known = c ? Math.round(sold ? (c.cost / c.qty) * qty : c.cost - sum(buys.map((d) => d.amount))) : 0,
           cost = known > 0 ? known : Math.round(unitOf(r, g) * (sold ? qty : qty + grown));
-        if (!(cost > 0)) continue;
+        if (!(cost > 0)) {
+          poor.add(canon(g.name));
+          continue;
+        }
         add(r, '株式購入', fid, g.name, day, qty, cost, known > 0, { acct: g.acct, qty, group: g }, next);
       }
       // 債券。手で入れた債券があれば、名前が違うだけの同じものかもしれないので、作らない
@@ -691,7 +704,8 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
         const c = r.costs.find((y) => canon(y.name) === k),
           rate = x.cur === 'JPY' ? 1 : r.rates[x.cur] || 0,
           cost = Math.round(c ? (c.cost / c.qty) * qty : (((x.value || 0) * rate) / x.qty) * qty);
-        if (cost > 0) add(r, '債券購入', fid, x.name, month, qty, cost, !!c, { broker: true, bond: true, qty }, next);
+        if (!(cost > 0)) poor.add(k);
+        else add(r, '債券購入', fid, x.name, month, qty, cost, !!c, { broker: true, bond: true, qty }, next);
       }
     }
     const odd = out.filter((x) => x.gap);
@@ -703,7 +717,22 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
   }
 
   // 4. 基準日の時価。2つの枠を1つの銘柄に結び付けていれば合計する
-  const blank = new Map();
+  const asks = new Map();
+  // その銘柄の、前（なければ次）の月の値段。あいだに分割があれば、分割後の値段に直す。入れた値段が分割前のものでないかを見分ける
+  const ratio = (r, k) =>
+      kinds
+        .filter((s) => s.as === 'split' && s.before > 0 && s.k === k && s.base === r.base)
+        .map((s) => (s.before + s.qty) / s.before)[0] || 1,
+    around = (r, x) => {
+      const k = canon(x.name),
+        i = order.indexOf(r),
+        at = (o) => o && gapDays(o.base, { date: r.base }) < 35 && [...o.holdings, ...o.bonds].find((y) => canon(y.name) === k && !y.blank && y.value && y.qty && y.cur === x.cur),
+        unit = (y) => (y.value * y.per) / y.qty,
+        a = at(order[i - 1]),
+        b = at(order[i + 1]);
+      if (a) return { day: order[i - 1].base, price: unit(a) / ratio(r, k) };
+      return b ? { day: order[i + 1].base, price: unit(b) * ratio(order[i + 1], k) } : null;
+    };
   for (const r of reports) {
     const total = new Map(),
       shown = [
@@ -714,9 +743,30 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
       const rate = x.cur === 'JPY' ? 1 : r.rates[x.cur],
         t = total.get(g.asset) || { g, value: 0, qty: 0, line: x.line, bond: r.bonds.includes(x), info: '' };
       t.qty += x.qty || 0;
+      const key = priceKey(r, x);
+      if (x.blank && x.qty) {
+        const id = r.bonds.includes(x) ? ctx.assets.find((a) => a.type === 'deposit' && nameKey(a.name) === nameKey(x.name))?.id : g.asset,
+          done = ctx.moves.some((m) => m.type === 'value' && m.assetId === id && m.date === r.base),
+          q = asks.get(key);
+        if (q) q.qty += x.qty;
+        // もう時価を入れてあれば、たずねない
+        else if (!done || prices.get(key))
+          asks.set(key, {
+            key,
+            name: g.name,
+            day: r.base,
+            qty: x.qty,
+            per: x.per,
+            cur: x.cur,
+            bond: r.bonds.includes(x),
+            text: prices.get(key) || '',
+            split: kinds.find((s) => s.as === 'split' && s.k === canon(x.name) && s.base === r.base),
+            near: around(r, x),
+            poor: poor.has(canon(x.name)),
+          });
+      } else if (x.blank) notes.push(`「${x.name}」は、${slash(r.base)}の報告書に評価金額も数量もないので、その日の時価は入れません`);
       if (x.value === null) {
         t.none = true;
-        near.add(blank, x.name, r.base);
       } else if (!rate) {
         t.none = true;
         push(
@@ -742,13 +792,18 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
       });
     }
   }
-  for (const [name, days] of blank)
-    notes.push(`「${name}」は、${days.map(slash).join('、')}の報告書に評価金額がないので、その日の時価は入れません。売買は入ります`);
+  for (const q of asks.values()) {
+    const n = readNum(q.text);
+    q.bad = !!q.text && !(n > 0);
+    q.value = n > 0 ? (n * q.qty) / q.per : null;
+    // 分割前の値段や、あとの分割に合わせて直された値段は、前後の月と大きく違う
+    q.far = !!q.near && n > 0 && Math.abs(Math.log(n / q.near.price)) > Math.log(1.45);
+  }
   // 5. 前の版で枠を分けずに入れた時価のうち、枠ごとの時価に置き換わるもの
   for (const m of ctx.moves)
     if (m.type === 'value' && m.csv && olds.has(m.assetId) && byBase.get(m.date)?.listed && !byBase.get(m.date).total.has(m.assetId))
       drops.add(m.id);
-  return { rows, groups: [...groups.values()], shares: kinds, firsts, notes, reports, drops, olds };
+  return { rows, groups: [...groups.values()], shares: kinds, asks: [...asks.values()], firsts, notes, reports, drops, olds };
 }
 
 // 報告書の行の扱いを決める。枠を分けずに入れていた銘柄が空になれば、その銘柄も消す
