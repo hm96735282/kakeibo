@@ -150,7 +150,10 @@ export function readReport(text, file) {
       const avg = num(cell('avg')),
         qty = num(cell('qty')),
         cls = cell('cls');
-      if (avg && qty && !isBond(cls) && money(row[t.at.avg + 1]) !== 'USD') out.costs.push({ name: stockName(cell('name')), qty, cost: Math.round((avg * qty) / (/投信/.test(tight(cls)) ? 10000 : 1)) });
+      if (avg && qty && money(row[t.at.avg + 1]) !== 'USD') {
+        const n = tight(row[t.at.qty + 1]) === '千円' ? qty * 1000 : qty; // 債券は千円単位で、単価は額面100円あたり
+        out.costs.push({ name: stockName(cell('name')), qty: n, cost: Math.round((avg * n) / (isBond(cls) ? 100 : /投信/.test(tight(cls)) ? 10000 : 1)) });
+      }
       return;
     }
     const date = readDate(cell('date')),
@@ -226,7 +229,7 @@ export const SHARE_KINDS = {
 };
 // reports: readReport の結果。ctx: plan と同じもの。links: 銘柄（口座と名前）→ 結び付ける資産のID（本人が選んだもの。空なら新しい銘柄）
 // shares: 株数だけが増えた取引のID → { as: SHARE_KINDS のどれか, date: 買った日, cost: 買った額 }（本人が選んだもの）
-// 返すもの: rows（plan に渡す行）、groups（銘柄ごとの結び付け先）、shares（株数だけが増えた取引）、notes（知らせること）、reports（基準日ごとに1つにまとめたもの）、drops（枠を分けたので消す、前の時価のID）、olds（ほかの銘柄に移す、前に取り込んだ銘柄のID → 理由）
+// 返すもの: rows（plan に渡す行）、groups（銘柄ごとの結び付け先）、shares（株数だけが増えた取引）、firsts（買った記録がなく、移管として入れる銘柄）、notes（知らせること）、reports（基準日ごとに1つにまとめたもの）、drops（置き換わるので消す、前の時価や移管のID）、olds（ほかの銘柄に移す、前に取り込んだ銘柄のID → 理由）
 export function statementRows(input, ctx, links = new Map(), shares = new Map()) {
   const notes = [],
     byBase = new Map(),
@@ -246,7 +249,8 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
     code = (n, c) => codes.set(n, codes.has(n) && codes.get(n) !== c ? '' : c);
   for (const a of stocks) {
     const c = (a.aka || []).filter((n) => n.startsWith('#'));
-    if (c.length === 1) for (const n of a.aka) if (n !== c[0]) code(n, c[0]);
+    const plain = (a.aka || []).filter((n) => !n.startsWith('#')).sort();
+    if (c.length === 1 || plain.length > 1) for (const n of plain) code(n, c.length === 1 ? c[0] : `=${plain[0]}`);
   }
   for (const r of order) for (const x of r.holdings) if (x.code) code(nameKey(x.name), `#${x.code}`);
   for (const n of [...codes.keys(), ...order.flatMap((r) => [...r.holdings, ...r.bonds].map((x) => nameKey(x.name)))]) held.set(n, codes.get(n) || n);
@@ -256,6 +260,28 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
     const l = new Set([...held].filter(([x]) => Math.min(x.length, k.length) >= 4 && (x.startsWith(k) || k.startsWith(x))).map(([, v]) => v));
     return l.size === 1 ? [...l][0] : k;
   };
+  // 買ったのに月末の残高にない名前と、買った行がないのに同じ数だけ増えている銘柄が、1つずつなら、書き方が違うだけの同じ銘柄とみなす
+  for (const r of order) {
+    if (!r.listed) continue;
+    const by = new Map(),
+      at = (x) => {
+        const k = `${coarse(x.acct)}|${canon(x.name)}`;
+        if (!by.has(k)) by.set(k, { acct: coarse(x.acct), name: x.name, k: canon(x.name), end: 0, net: 0 });
+        return by.get(k);
+      };
+    for (const h of r.holdings) at(h).end += h.qty || 0;
+    for (const d of r.deals)
+      if (d.acct && !d.bond && ['buy', 'sell', 'in', 'out'].includes(d.type)) at(d).net += (d.type === 'buy' || d.type === 'in' ? 1 : -1) * (d.qty || 0);
+    const all = [...by.values()],
+      lost = all.filter((x) => !x.end && x.net > 0);
+    for (const x of lost) {
+      const l = all.filter((y) => y.acct === x.acct && y.end > 0 && y.end - y.net === x.net);
+      if (l.length !== 1 || lost.some((y) => y !== x && y.acct === x.acct && y.net === x.net)) continue;
+      for (const [n, v] of held) if (v === x.k) held.set(n, l[0].k);
+      held.set(nameKey(x.name), l[0].k);
+      notes.push(`${slash(r.base)}の「${x.name}」の買付は、同じ数だけ増えた「${l[0].name}」のものとみなしました。違うときは教えてください`);
+    }
+  }
   // 表示する名前。いちばん新しい報告書のもの
   const names = new Map(order.flatMap((r) => [...r.holdings, ...r.bonds].map((x) => [canon(x.name), x.name])));
   const bonds = new Set(order.flatMap((r) => r.bonds.map((x) => canon(x.name)))),
@@ -344,6 +370,8 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
       if (down(d)) left.set(key(d), (d.held = q + (d.qty || 0)));
       else left.set(key(d), (d.before = q - (d.qty || 0)));
     }
+    r.left = left; // その月の、はじめの数
+    r.moved = deals.filter((d) => !d.moot);
     // 売却で引かれた税金は、同じ日の特定口座の売却に、金額の割合で分ける。売却のない日の徴収と還付は、実支出にする
     const taxes = deals.filter((d) => d.type === 'tax');
     for (const day of new Set(taxes.map((d) => d.date))) {
@@ -463,6 +491,13 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
   }
   // 株数だけが増えた取引。NISAには、ほかの証券会社や特定口座から株を移せないので、もう持っていた銘柄なら株式分割とみなす。
   // 特定口座では、分割と移管を見分けられないので、「分割」と書かれていなければ本人に選んでもらう
+  // その月の報告書での、1株・1口あたりの評価額（円）。残っていなければ、売った額から
+  function unitOf(r, x) {
+    const l = r.holdings.filter((h) => canon(h.name) === canon(x.name) && h.value !== null && h.qty && (h.cur === 'JPY' || r.rates[h.cur])),
+      s = r.moved.filter((d) => d.type === 'sell' && canon(d.name) === canon(x.name) && d.qty);
+    if (l.length) return sum(l.map((h) => h.value * (h.cur === 'JPY' ? 1 : r.rates[h.cur]))) / sum(l.map((h) => h.qty));
+    return s.length ? sum(s.map((d) => d.amount)) / sum(s.map((d) => d.qty)) : 0;
+  }
   function inShares(r, d, base, o, no) {
     if (!d.qty) return no('増えた株数を読めません');
     if (!d.acct) return no('NISAか特定口座かが分かりません。前後の月の報告書も一緒に選ぶと、分かることがあります');
@@ -472,7 +507,16 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
       g = group(d.name, d.acct),
       // その銘柄の全部が今月入ったものなら、平均取得単価から買った額が分かる
       cost = r.costs.find((c) => d.acct === 'tokutei' && canon(c.name) === canon(d.name) && c.qty === d.qty)?.cost,
-      pick = { as: sure ? 'split' : '', date: '', cost: cost ?? '', ...was, ...shares.get(d.id) },
+      had = stocks.some(
+        (a) =>
+          coarse(a.acct) === coarse(d.acct) &&
+          [a.name, ...(a.aka || [])].some((n) => canon(n) === canon(d.name)) &&
+          ctx.moves.some((m) => m.assetId === a.id && m.type === 'buy' && m.id !== d.id && m.date <= d.date),
+      ),
+      // 持っていなかった銘柄なら、移管として、入った日に平均取得単価か評価額で買ったことにしておく
+      fresh = r.listed && !(d.before > 0),
+      guess = sure ? 'split' : fresh ? (had ? 'moved' : 'bought') : '',
+      pick = { as: guess, date: d.date, cost: cost ?? Math.round((unitOf(r, d) || 0) * d.qty) ?? '', ...was, ...shares.get(d.id) },
       v = { ...base, amount: 0, name: g.name, acct: d.acct, qty: d.qty, group: g };
     kinds.push({ id: d.id, name: g.name, acct: d.acct, day: d.date, qty: d.qty, deal: d.deal, before: d.before, hint: cost, ...pick });
     if (pick.as === 'skip') return;
@@ -528,9 +572,11 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
     // 取り込んだだけの記録で、枠を分けていないものと、社名が変わって別の銘柄になっていたものは、g.asset に移す
     for (const a of stocks)
       if (a.id !== g.asset && !byHand(a) && mine(a) && (a.acct === g.acct || (split && a.acct === 'nisa')))
-        olds.set(a.id, a.acct === g.acct ? 'name' : 'frame');
+        olds.set(a.id, { why: a.acct === g.acct ? 'name' : 'frame', to: g.asset });
     g.to = same.find((a) => a.id === g.asset)?.acct || g.acct;
   }
+  const drops = new Set(),
+    firsts = firstHeld();
   // 名前だけ違う銘柄が、同じ新しい資産にならないように、IDは銘柄ごとに決まる
   const tie = (v) => {
     const g = v.group;
@@ -538,6 +584,94 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
     return Object.assign(v, { asset: g.asset, acct: g.to, aka: [...g.raws] });
   };
   for (const row of rows) if (row.v.group) tie(row.v);
+
+  // 買った記録のない銘柄は、最初に出てきた月のはじめに、移管で入ったものとして購入にする（本人の希望）。
+  // IDは銘柄ごとに1つなので、あとで前の月の報告書を読むと、その月の内容に直るか、いらなくなれば消える
+  function firstHeld() {
+    const out = [],
+      done = new Set(),
+      reading = new Set(rows.map((x) => x.id)),
+      live = (id) => (ctx.record(id)?.deleted ? null : ctx.record(id)?.data),
+      add = (r, kind, id, name, day, qty, cost, exact, v, gap) => {
+        const memo = `移管（買った額は${exact ? '平均取得単価から計算' : '最初の評価額で仮置き'}）`;
+        push(r, 1, kind, { ...v, date: day, amount: cost, name, deal: true, who: '', memo }, { id, at: r.file });
+        out.push({ id, name, day, qty, cost, exact, acct: v.acct || '', gap });
+      };
+    for (const [i, r] of order.entries()) {
+      if (!r.listed) continue;
+      const month = [`${r.base.slice(0, 7)}-01`, ctx.start.date].sort()[1],
+        before = order[i - 1],
+        // すぐ前の月の報告書も読んでいるか。読んでいれば、買付の行を見落としている疑いがある
+        next = !!before?.listed && gapDays(before.base, { date: r.base }) < 35,
+        by = new Map();
+      for (const [k, qty] of r.left) {
+        const g = groups.get(k);
+        if (!g) continue;
+        const t = by.get(g.asset) || { g, qty: 0, keys: [] };
+        t.qty += qty;
+        t.keys.push(k);
+        by.set(g.asset, t);
+      }
+      for (const [id, { g, qty, keys }] of by) {
+        if (done.has(id)) continue;
+        done.add(id);
+        const deals = r.moved.filter((d) => ['buy', 'sell', 'in', 'out'].includes(d.type) && keys.includes(`${d.acct}|${canon(d.name)}`)),
+          day = [month, ...deals.map((d) => d.date)].sort()[0],
+          fid = `rk-first-${id}`,
+          was = live(fid);
+        if (was && was.date <= day) continue;
+        // 社名が変わる前の銘柄に付けた移管は、作り直す
+        for (const [o, { why, to }] of olds) if (to === id && why === 'name' && live(`rk-first-${o}`)?.date >= day) drops.add(`rk-first-${o}`);
+        if (was && !(qty > 0)) drops.add(fid);
+        if (!(qty > 0)) continue;
+        const own = stocks.find((a) => a.id === id),
+          prior = ctx.moves.some(
+            (m) =>
+              m.type === 'buy' &&
+              m.id !== fid &&
+              !drops.has(m.id) &&
+              (m.assetId === id
+                ? m.id.startsWith('rk-')
+                  ? m.date < day && !reading.has(m.id)
+                  : m.date <= r.base
+                : olds.get(m.assetId)?.to === id && m.date < day && !reading.has(m.id) && (olds.get(m.assetId).why === 'name' || m.date >= '2024')),
+          );
+        if (own?.opening || prior) continue;
+        const buys = deals.filter((d) => d.type === 'buy'),
+          grown = sum(deals.filter((d) => d.type === 'in').map((d) => d.qty)),
+          c = g.acct === 'tokutei' && r.costs.find((x) => canon(x.name) === canon(g.name)),
+          sold = deals.some((d) => d.type === 'sell' || d.type === 'out'),
+          known = c ? Math.round(sold ? (c.cost / c.qty) * qty : c.cost - sum(buys.map((d) => d.amount))) : 0,
+          cost = known > 0 ? known : Math.round(unitOf(r, g) * (sold ? qty : qty + grown));
+        if (!(cost > 0)) continue;
+        add(r, '株式購入', fid, g.name, day, qty, cost, known > 0, { acct: g.acct, qty, group: g }, next);
+      }
+      // 債券。手で入れた債券があれば、名前が違うだけの同じものかもしれないので、作らない
+      for (const x of r.bonds) {
+        const k = canon(x.name),
+          fid = `rk-bond-first-${k}`,
+          was = live(fid);
+        if (done.has(fid)) continue;
+        done.add(fid);
+        const buys = r.moved.filter((d) => d.bond && d.type === 'buy' && canon(d.name) === k),
+          qty = (x.qty || 0) - sum(buys.map((d) => d.qty || 0)),
+          own = ctx.assets.filter((a) => a.type === 'deposit' && a.form === '債券' && a.id !== fid);
+        if (was && was.date <= month) continue;
+        if (was && !(qty > 0)) drops.add(fid);
+        if (!(qty > 0) || own.some((a) => !a.id.startsWith('rk-') || nameKey(a.name) === k)) continue;
+        const c = r.costs.find((y) => canon(y.name) === k),
+          rate = x.cur === 'JPY' ? 1 : r.rates[x.cur] || 0,
+          cost = Math.round(c ? (c.cost / c.qty) * qty : (((x.value || 0) * rate) / x.qty) * qty);
+        if (cost > 0) add(r, '債券購入', fid, x.name, month, qty, cost, !!c, { broker: true, bond: true }, next);
+      }
+    }
+    const odd = out.filter((x) => x.gap);
+    if (odd.length)
+      notes.push(
+        `${odd.map((x) => `「${x.name}」（${slash(x.day).slice(0, 7)}）`).join('、')}は、前の月の報告書になく、この月に買付や入庫の行も見つかりません。移管として入れますが、読めていない行があるかもしれません。「入れられない」に同じ銘柄の行がないか、確かめてください`,
+      );
+    return out;
+  }
 
   // 4. 基準日の時価。2つの枠を1つの銘柄に結び付けていれば合計する
   const blank = new Map();
@@ -582,21 +716,19 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
   for (const [name, days] of blank)
     notes.push(`「${name}」は、${days.map(slash).join('、')}の報告書に評価金額がないので、その日の時価は入れません。売買は入ります`);
   // 5. 前の版で枠を分けずに入れた時価のうち、枠ごとの時価に置き換わるもの
-  const drops = new Set(
-    ctx.moves
-      .filter((m) => m.type === 'value' && m.csv && olds.has(m.assetId) && byBase.get(m.date)?.listed && !byBase.get(m.date).total.has(m.assetId))
-      .map((m) => m.id),
-  );
-  return { rows, groups: [...groups.values()], shares: kinds, notes, reports, drops, olds };
+  for (const m of ctx.moves)
+    if (m.type === 'value' && m.csv && olds.has(m.assetId) && byBase.get(m.date)?.listed && !byBase.get(m.date).total.has(m.assetId))
+      drops.add(m.id);
+  return { rows, groups: [...groups.values()], shares: kinds, firsts, notes, reports, drops, olds };
 }
 
 // 報告書の行の扱いを決める。枠を分けずに入れていた銘柄が空になれば、その銘柄も消す
 export function planReports(m, ctx, picks) {
-  const p = plan(m.rows, { ...ctx, moves: ctx.moves.filter((x) => !m.drops.has(x.id)) }, picks);
-  if (!p.list.length || !m.olds.size) return p;
+  const p = plan(m.rows, { ...ctx, assets: ctx.assets.filter((x) => !m.drops.has(x.id)), moves: ctx.moves.filter((x) => !m.drops.has(x.id)) }, picks);
+  if (!p.list.length || !(m.olds.size || m.drops.size)) return p;
   const gone = new Set(m.drops);
   p.notes = [];
-  for (const [id, why] of m.olds) {
+  for (const [id, { why }] of m.olds) {
     const rest = p.after.moves.filter((x) => x.assetId === id);
     if (!rest.some((x) => x.type !== 'value')) for (const x of [id, ...rest.map((v) => v.id)]) gone.add(x);
     else if (why === 'name' || rest.some((x) => x.type === 'buy' && x.date >= '2024'))

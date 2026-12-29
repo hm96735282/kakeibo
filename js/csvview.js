@@ -136,6 +136,12 @@ const guide = () =>
       b = use(k, false);
     return h`<div class="row"><span class="mid"><span class="t wrap">${k}</span><span class="s wrap cols">${a && h`<b>${a}</b>`}${b ? `${a ? '　' : ''}${b}` : ''}</span>${note ? h`<span class="s wrap">${note}</span>` : ''}</span></div>`;
   })}</div></section>`;
+// 買った記録がなく、最初に出てきた月に移管で入ったものとする銘柄
+const firstsCard = (list) =>
+  h`<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${list.length <= 5 && 'open'}><summary>移管として入れる銘柄（${list.length.toLocaleString()}件）</summary><p class="sub" style="margin:6px 0 12px">買った記録がないので、最初に出てきた月に、ほかの証券会社から移したものとして「株式購入」「債券購入」に入れます。預金・現金は、買った額だけ減ります。買った額は、報告書の平均取得単価から計算し、なければ最初の評価額を仮に使います。取り込んだあと、「履歴」から日付も額も直せます。</p><div class="rows">${list.map(
+    (x) =>
+      h`<div class="row"><span class="mid"><span class="t wrap">${x.name}</span><span class="s wrap">${[md(x.day), ACCT[x.acct] || '債券', x.exact ? '平均取得単価から計算' : '評価額で仮置き'].join('・')}</span></span><span class="amt num">${yen(x.cost)}</span></div>`,
+  )}</div></details></section>`;
 // お金が動かず、株数だけが増えた取引。株式分割か移管かを選ぶ
 const sharesCard = (list) =>
   h`<section class="card"><h2>株数だけが増えた取引</h2><p class="sub" style="margin:6px 0 12px">報告書に金額がなく、株数だけが増えたものです。株式分割は、買った額を変えずに株数だけを足します。他社からの移管で、買った記録が家計簿になければ、前の証券会社で買った日と額を入れてください。何回かに分けて買っていれば、先に「入力」の「株式購入」で1回ずつ記録し、「買った記録は家計簿にある」を選びます。</p>${list.map(
@@ -162,12 +168,12 @@ function reportCards(u, m, p) {
     later = count('later');
   return h`${notes.length ? h`<section class="card" role="alert"><h2>確かめてください</h2>${notes.map((t) => h`<p class="late" style="margin:6px 0 0;overflow-wrap:anywhere">${t}</p>`)}</section>` : ''}${
     links.length
-      ? h`<section class="card"><h2>銘柄の結び付け</h2><p class="sub" style="margin:6px 0 12px">家計簿の銘柄と名前が違うものです。もう記録してある銘柄なら、選んでください。次からは覚えています。</p>${links.map(
+      ? h`<section class="card"><h2>銘柄の結び付け</h2><p class="sub" style="margin:6px 0 12px">家計簿の銘柄と名前が違うものです。もう記録してある銘柄なら、選んでください。選ばないと、新しい銘柄として入り、二重になります。次からは覚えています。</p>${links.map(
           (g) =>
             h`<label class="field"><span>${g.name}（${ACCT[g.acct]}）</span><select data-i="csv-link" data-key="${g.key}">${option('', '新しい銘柄として入れる', g.fresh ? '' : g.asset)}${g.list.map((a) => option(a.id, a.name, g.fresh ? '' : g.asset))}</select></label>`,
         )}</section>`
       : ''
-  }${m.shares.length ? sharesCard(m.shares) : ''}<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${files.length <= 3 && 'open'}><summary>読んだファイル（${files.length}件）</summary><div class="rows">${files}</div></details>${cash ? h`<p class="sub" style="margin-top:8px">入金・出金・振替など、口座の残高だけが動く${cash.toLocaleString()}件は使いません。</p>` : ''}${later ? h`<p class="sub" style="margin-top:8px">受渡日が基準日よりあとの${later.toLocaleString()}件は、次の月の報告書から入れます。</p>` : ''}${others.length ? h`<p class="sub" style="margin-top:8px;overflow-wrap:anywhere">使わない表: ${others.join('、')}</p>` : ''}</section>`;
+  }${m.firsts.length ? firstsCard(m.firsts) : ''}${m.shares.length ? sharesCard(m.shares) : ''}<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${files.length <= 3 && 'open'}><summary>読んだファイル（${files.length}件）</summary><div class="rows">${files}</div></details>${cash ? h`<p class="sub" style="margin-top:8px">入金・出金・振替など、口座の残高だけが動く${cash.toLocaleString()}件は使いません。</p>` : ''}${later ? h`<p class="sub" style="margin-top:8px">受渡日が基準日よりあとの${later.toLocaleString()}件は、次の月の報告書から入れます。</p>` : ''}${others.length ? h`<p class="sub" style="margin-top:8px;overflow-wrap:anywhere">使わない表: ${others.join('、')}</p>` : ''}</section>`;
 }
 function start(u) {
   return h`${u.error ? h`<section class="card" role="alert"><h2>読み込めませんでした</h2><p class="late" style="margin:6px 0 0;overflow-wrap:anywhere">${u.error}</p></section>` : ''}<section class="card"><h2>1. ひな形を埋める</h2><p class="sub" style="margin:6px 0 12px">収入も支出も資産も、1件を1行に書きます。列はどの区分でも同じです。NumbersやExcelで埋めて、CSVで書き出します。説明と例の行は、残したままでも読み込みません。</p><div class="btns"><button class="btn pri" data-a="csv-template">ひな形を書き出す</button><button class="btn" data-a="csv-list">今ある資産・借金・未払いを書き出す</button></div></section>
