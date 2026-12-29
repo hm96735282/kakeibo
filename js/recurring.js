@@ -33,7 +33,7 @@ Object.assign(views, {
         rs.length
           ? h`<div class="rows">${rs.map((r) => {
               const c = S.catMap().get(r.categoryId);
-              return h`<button class="row ${r.active ? '' : 'dim'}" data-a="rec-edit" data-id="${r.id}">${catIcon(c)}<span class="mid"><span class="t">${r.item || r.place || c?.name || '未分類'}</span><span class="s">${freqLabel(r)}${r.active ? '' : '（停止中）'}</span></span><span class="amt num">${yen(r.amount)}</span></button>`;
+              return h`<button class="row ${r.active ? '' : 'dim'}" data-a="rec-edit" data-id="${r.id}">${catIcon(c)}<span class="mid"><span class="t">${r.item || r.place || c?.name || '未分類'}</span><span class="s wrap">${place(r)}</span></span><span class="amt num">${yen(r.amount)}<small>${freqLabel(r)}</small>${r.active ? '' : h`<small>停止中</small>`}</span></button>`;
             })}</div>`
           : ''
       }</section>
