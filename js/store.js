@@ -74,8 +74,7 @@ async function loadAll() {
     meta[k] = vs[i];
   });
 }
-// 以前の形の記録をタグの形に直し、使わなくなった収入・口座・予算を消す。控えの保存と書き換えを1回の書き込みで行うので、途中で閉じても元のまま残る
-const BACKUP = 'backup';
+// 以前の形の記録をタグの形に直し、使わなくなった収入・口座・予算を消す。1回の書き込みで行うので、途中で閉じても元のまま残る
 async function migrate() {
   const now = [...recs.values()],
     next = upgrade(now);
@@ -85,20 +84,20 @@ async function migrate() {
     keep = new Set(next.map((r) => r.id)),
     gone = now.filter((r) => !keep.has(r.id));
   if (!rows.length && !gone.length) return;
-  // 控えは、この形にする直前の1回だけ取る（古い画面が開いたままで、あとから古い形の記録が増えたときには取り直さない）
-  const backup = meta[BACKUP] || { time: Date.now(), records: now };
-  await write((s, m) => {
+  await write((s) => {
     rows.forEach((r) => s.put(r));
     gone.forEach((r) => s.delete(r.id));
-    m.put(backup, BACKUP);
-    m.delete('beforeTags');
   });
-  meta[BACKUP] = backup;
   gone.forEach((r) => recs.delete(r.id));
   rows.forEach((r) => recs.set(r.id, r));
 }
-export const backupTime = () => meta[BACKUP]?.time;
-export const backupText = () => packRecords(meta[BACKUP].records, isMac ? 'mac' : 'iphone', meta[BACKUP].time);
+// 前の版が残した「更新前の控え」を消す（本人の指示）。今の記録を読めたあとに呼ぶ。消せなくても画面は開き、次に開いたときにまた消す
+const OLD = ['backup', 'beforeTags'];
+async function dropBackup() {
+  if (!recs.size || !OLD.some((k) => k in meta)) return;
+  await write((s, m) => OLD.forEach((k) => m.delete(k)));
+  OLD.forEach((k) => delete meta[k]);
+}
 // 用意したカテゴリと集計タグの構成（タグの形）。どの端末でも同じIDになる
 let made;
 const template = () =>
@@ -113,6 +112,7 @@ export async function init() {
   idb = await openDB();
   await loadAll();
   await migrate();
+  await dropBackup().catch(() => {});
   // どの端末も同じIDの初期カテゴリから始める。更新時刻を最古にして、直した内容が必ず優先されるようにする。
   // あとから構成に足した分も同じ形で加える。読み込めなかったときは次に開いたときに足す
   const add = recs.size ? templateAdditions(await template().catch(() => []), recs) : await template();

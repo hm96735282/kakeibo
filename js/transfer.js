@@ -79,20 +79,17 @@ Object.assign(views, {
     const last = (t, l) => (t ? h`<br>${l}: ${when(t)}` : '');
     const note = h`<p class="sub">同じ記録を両方で直したときは、あとから直したほうが残ります。同じファイルを何度読み込んでも、二重にはなりません。</p>`;
     const auto = h`<section class="card"><h2>自動の書き出し</h2>${sub(S.isMac ? '選んだ間隔で、すべての記録を自動でファイルに書き出します。期限が来たあと、家計簿を開いたときに書き出します。変更がなければ書き出しません。' : '選んだ間隔で、家計簿を開いたときにお知らせを出します。「書き出す」を押すと、すべての記録をファイルにできます。変更がなければお知らせしません。')}${seg('freq', S.freq(), Object.entries(FREQ))}<p class="sub" style="margin-top:10px">この設定は、この${S.isMac ? 'Mac' : 'iPhone'}だけに使われます。</p></section>`;
-    const old = S.backupTime()
-      ? h`<section class="card"><h2>更新前の控え</h2>${sub(`${when(S.backupTime())}に、分類の持ち方をタグの形に変えました。その直前の記録を、控えとしてこの${S.isMac ? 'Mac' : 'iPhone'}のブラウザに残しています。`)}<button class="btn" data-a="save-old">控えをファイルにする</button></section>`
-      : '';
     if (!S.isMac)
       return h`${head('保存と受け渡し', 'settings')}
       <section class="card"><h2>ファイルに書き出す</h2>${sub(h`${total}すべての記録を1つのファイルにします。Macへ送るときは「AirDrop」、iPhoneに控えを残すときは「“ファイル”に保存」を選んでください。保存先は「このiPhone内」にします。「iCloud Drive」を選ぶと、記録がiCloudに送られます。${last(S.savedAt(), '最後に書き出した日時')}`)}<button class="btn pri" data-a="send">書き出す</button></section>
       ${auto}
-      <section class="card"><h2>ファイルを読み込む</h2>${sub('Macから届いたファイルも、このiPhoneで書き出したファイルも読み込めます。今の記録に合流します。AirDropで届いたファイルは「ファイル」アプリに保存してから選びます。')}${pick('pack')}</section>${old}${note}`;
+      <section class="card"><h2>ファイルを読み込む</h2>${sub('Macから届いたファイルも、このiPhoneで書き出したファイルも読み込めます。今の記録に合流します。AirDropで届いたファイルは「ファイル」アプリに保存してから選びます。')}${pick('pack')}</section>${note}`;
     return h`${head('保存と受け渡し', 'settings')}
       <section class="card"><h2>ファイルに保存</h2>${sub(h`${total}すべての記録を1つのファイル（家計簿-Mac-….json）にします。「書類」→「webアプリ」→「家計簿」→「data」フォルダに置いてください。途中でキャンセルしたときは、もう一度押してください。${last(S.savedAt(), '最後に保存した日時')}`)}<button class="btn pri" data-a="save-file">保存する</button></section>
       ${auto}
       <section class="card"><h2>iPhoneへ送る</h2>${sub('共有の画面で「AirDrop」を選び、iPhoneに送ってください。保存したファイルをFinderからAirDropで送っても同じです。')}<button class="btn" data-a="send">iPhoneへ送る</button></section>
       <section class="card"><h2>ファイルを読み込む</h2>${sub('iPhoneから届いたファイルも、このMacで保存したファイルも読み込めます。今の記録に合流します。AirDropで届いたファイルは「ダウンロード」フォルダに入ります。')}${pick('pack')}</section>
-      <section class="card"><h2>保存した時点に戻す</h2>${sub('間違えて消したり直したりしたときに、選んだファイルを作った時点の内容に戻します。そのあとに付けた記録は消えるので、先に「保存する」を押しておくと安心です。')}${pick('rollback')}</section>${old}${note}`;
+      <section class="card"><h2>保存した時点に戻す</h2>${sub('間違えて消したり直したりしたときに、選んだファイルを作った時点の内容に戻します。そのあとに付けた記録は消えるので、先に「保存する」を押しておくと安心です。')}${pick('rollback')}</section>${note}`;
   },
 });
 
@@ -116,10 +113,6 @@ Object.assign(actions, {
     if (!S.isMac) await S.markPacked(pack);
     render(true);
     toast(S.isMac ? '送りました。iPhoneで読み込んでください' : '書き出しました');
-  },
-  'save-old': async () => {
-    const file = new File([S.backupText()], '家計簿-更新前の控え.json', { type: 'application/json' });
-    await giveFile(file);
   },
   'save-file': async () => {
     const { pack, file } = packFile();
