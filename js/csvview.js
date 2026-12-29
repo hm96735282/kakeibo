@@ -143,7 +143,9 @@ function reportCards(u, m, p) {
     notes = [...m.notes, ...compareHeld(m, p.after)],
     links = m.groups.filter((g) => !g.known && g.list.length),
     others = [...new Set(u.reports.flatMap((r) => r.others))],
-    cash = u.reports.reduce((n, r) => n + r.skipped, 0);
+    count = (k) => u.reports.reduce((n, r) => n + r[k], 0),
+    cash = count('skipped'),
+    later = count('later');
   return h`${notes.length ? h`<section class="card" role="alert"><h2>確かめてください</h2>${notes.map((t) => h`<p class="late" style="margin:6px 0 0;overflow-wrap:anywhere">${t}</p>`)}</section>` : ''}${
     links.length
       ? h`<section class="card"><h2>銘柄の結び付け</h2><p class="sub" style="margin:6px 0 12px">家計簿の銘柄と名前が違うものです。もう記録してある銘柄なら、選んでください。次からは覚えています。</p>${links.map(
@@ -151,7 +153,7 @@ function reportCards(u, m, p) {
             h`<label class="field"><span>${g.name}（${ACCT[g.acct]}）</span><select data-i="csv-link" data-key="${g.key}">${option('', '新しい銘柄として入れる', g.fresh ? '' : g.asset)}${g.list.map((a) => option(a.id, a.name, g.fresh ? '' : g.asset))}</select></label>`,
         )}</section>`
       : ''
-  }<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${files.length <= 3 && 'open'}><summary>読んだファイル（${files.length}件）</summary><div class="rows">${files}</div></details>${cash ? h`<p class="sub" style="margin-top:8px">入金・出金・振替など、口座の残高だけが動く${cash.toLocaleString()}件は使いません。</p>` : ''}${others.length ? h`<p class="sub" style="margin-top:8px;overflow-wrap:anywhere">使わない表: ${others.join('、')}</p>` : ''}</section>`;
+  }<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${files.length <= 3 && 'open'}><summary>読んだファイル（${files.length}件）</summary><div class="rows">${files}</div></details>${cash ? h`<p class="sub" style="margin-top:8px">入金・出金・振替など、口座の残高だけが動く${cash.toLocaleString()}件は使いません。</p>` : ''}${later ? h`<p class="sub" style="margin-top:8px">受渡日が基準日よりあとの${later.toLocaleString()}件は、次の月の報告書から入れます。</p>` : ''}${others.length ? h`<p class="sub" style="margin-top:8px;overflow-wrap:anywhere">使わない表: ${others.join('、')}</p>` : ''}</section>`;
 }
 function start(u) {
   return h`${u.error ? h`<section class="card" role="alert"><h2>読み込めませんでした</h2><p class="late" style="margin:6px 0 0;overflow-wrap:anywhere">${u.error}</p></section>` : ''}<section class="card"><h2>1. ひな形を埋める</h2><p class="sub" style="margin:6px 0 12px">収入も支出も資産も、1件を1行に書きます。列はどの区分でも同じです。NumbersやExcelで埋めて、CSVで書き出します。説明と例の行は、残したままでも読み込みません。</p><div class="btns"><button class="btn pri" data-a="csv-template">ひな形を書き出す</button><button class="btn" data-a="csv-list">今ある資産・借金・未払いを書き出す</button></div></section>

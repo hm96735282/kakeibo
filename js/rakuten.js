@@ -3,6 +3,7 @@
 // 1つのファイルに、いくつもの表が入っている。表の数や順番は決めつけず、見出しの列の名前で見分ける。使うのは次の2つだけ
 //   お預り残高: 基準日に持っている銘柄と評価額 → 基準日の時価
 //   取引明細（金銭及び有価証券の推移）: 受渡日ごとの売買・配当・税金 → 株式購入、株式売却、実収入、実支出
+// 「【受渡日が基準日翌日以降】」の取引明細は、次の月の報告書にも載るので、ここでは使わない
 // 残高は受渡日で数えられているので、売買も受渡日で記録する。入金・出金・振替は、口座の残高を管理しないので使わない
 import { cells, gapDays, near, readDate, readNum } from './csv.js';
 import { nameKey, sum } from './lib.js';
@@ -64,10 +65,11 @@ export function readReport(text, file) {
     throw new Error(
       `「${file}」は、ファイル名から基準日が分かりません。ダウンロードしたときの名前（20260630_torizan.csv など）のまま選んでください`,
     );
-  const out = { file, base, holdings: [], deals: [], skipped: 0, bads: [], others: [], rates: {}, listed: false };
+  const out = { file, base, holdings: [], deals: [], skipped: 0, bads: [], others: [], later: 0, rates: {}, listed: false };
   let t = null,
     cur = 'JPY',
-    title = '';
+    title = '',
+    top = false; // 題名のすぐ下の、見出しの行か
   cells(text.replace(/^\uFEFF/, ''), ',').forEach((row, i) => {
     const full = row.filter((c) => !/^[-―‐ー]?$/.test(tight(c))),
       line = i + 1;
@@ -75,9 +77,12 @@ export function readReport(text, file) {
     if (full.length === 1 && full[0] === row[0]) {
       t = null;
       title = /^[-‐―ー=]+$/.test(tight(row[0])) ? '' : flat(row[0]);
+      top = true;
       return;
     }
-    const head = heading(row);
+    const head = heading(row),
+      first = top;
+    top = false;
     if (head) {
       t = head;
       cur = 'JPY';
@@ -85,7 +90,7 @@ export function readReport(text, file) {
       return;
     }
     if (!t) {
-      if (title && !out.others.includes(title)) out.others.push(title);
+      if (title && !first && !out.others.includes(title)) out.others.push(title);
       return;
     }
     const cell = (k) => (t.at[k] < 0 ? '' : row[t.at[k]] || ''),
@@ -117,6 +122,7 @@ export function readReport(text, file) {
       plus = num(cell('in')),
       type = dealOf(deal, name),
       raw = { date: flat(cell('date')), kind: deal, name, amount: flat(cell('out')) || flat(cell('in')) };
+    if (/翌日以降/.test(title) || (date && date > base)) return out.later++;
     if (type === 'cash') return out.skipped++;
     if (!date) return bad(`日付「${raw.date}」を読めません`, raw);
     if (!type) return bad(`取引「${deal}」は、読み方が決まっていません。必要なら「入力」から記録してください`, raw);
