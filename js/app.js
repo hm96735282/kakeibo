@@ -60,7 +60,7 @@ function showTip(e) {
 // 開いたまま日付が変わったら、その日のリマインドを出す
 let drawnOn = today();
 const refresh = async () => {
-  if (document.visibilityState === 'visible') {
+  if (S.isReady() && document.visibilityState === 'visible') {
     await S.runRecurring();
     if (drawnOn !== today() && !sheet.open && !typing()) {
       drawnOn = today();
