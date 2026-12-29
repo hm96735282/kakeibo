@@ -2,7 +2,7 @@
 import { colorOf, upgrade } from './legacy.js';
 import { nameKey, today } from './lib.js';
 import { duePayments, dueValues, run } from './money.js';
-import { changeKind, newerRecords, packRecords, rollbackChanges, unpackRecords } from './pack.js';
+import { changeKind, goneRecords, isEntry, newerRecords, packRecords, rollbackChanges, unpackRecords } from './pack.js';
 import { exportDue, generateRecurring, pendingReminders, skipId } from './schedule.js';
 import { EARNS, GIFT_ID, INTEREST, LOAN_ID, earnKind, joinTwins, tagView, templateAdditions } from './tags.js';
 
@@ -407,8 +407,18 @@ export function readPack(text) {
     deleted: !!r.deleted,
     dirty: j.from === 'mac' ? 0 : 1,
   }));
-  return { rows, changed: rows.length, tx: rows.filter((r) => r.kind === 'tx').length, createdAt: j.createdAt, from: j.from };
+  return {
+    rows,
+    changed: rows.length,
+    tx: rows.filter((r) => r.kind === 'tx').length,
+    entries: j.records.filter(isEntry).length,
+    gone: goneRecords(j.records, recs).map((r) => ({ id: r.id, kind: r.kind, data: r.data, deleted: false })),
+    createdAt: j.createdAt,
+    from: j.from,
+  };
 }
+// この端末にある収支や資産の記録の数
+export const entryCount = () => [...recs.values()].filter(isEntry).length;
 export const applyPack = (rows) => inOrder(() => store(newerRecords(rows, recs)));
 // ファイルを作った時点の内容に戻すための変更を作る。あとから増えた記録は削除にして、受け渡し先にも伝わるようにする
 export function readRollback(text) {

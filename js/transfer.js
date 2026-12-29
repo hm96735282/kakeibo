@@ -59,11 +59,18 @@ export const joinedText = () => {
   const names = S.takeJoined();
   return names.length ? `2つあった「${names.slice(0, 3).join('」「')}」${names.length > 3 ? 'など' : ''}を、それぞれ1つにまとめました` : '';
 };
+async function saveFile() {
+  const { pack, file } = packFile();
+  download(file);
+  await S.markPacked(pack);
+  render(true);
+  toast(`${file.name} を書き出しました`);
+}
 export async function autoExport() {
   await S.settled();
-  if (!S.autoDue() || sheet.open || typing() || document.visibilityState !== 'visible') return;
+  if (!S.autoDue() || !S.entryCount() || sheet.open || typing() || document.visibilityState !== 'visible') return;
   if (S.isMac) {
-    await actions['save-file']();
+    await saveFile();
     return;
   }
   if ($('#banner')) $('#banner').outerHTML = banner();
@@ -114,22 +121,46 @@ Object.assign(actions, {
     render(true);
     toast(S.isMac ? '送りました。iPhoneで読み込んでください' : '書き出しました');
   },
-  'save-file': async () => {
-    const { pack, file } = packFile();
-    download(file);
-    await S.markPacked(pack);
-    render(true);
-    toast(`${file.name} を書き出しました`);
-  },
+  // 記録が消えた状態のファイルを、控えと取り違えないようにする
+  'save-file': () =>
+    S.entryCount()
+      ? saveFile()
+      : confirmSheet(
+          '記録が0件です。保存しますか？',
+          '前に付けた記録が見えないときは、保存せずに、記録が入っているファイルを「ファイルを読み込む」で選んでください。',
+          '保存する',
+          saveFile,
+        ),
 });
+
+const count = (n) => n.toLocaleString();
+// 読み込んでも何も変わらないときは、理由が分かるように件数を出す
+function nothingNew(r) {
+  const file = `${when(r.createdAt)} に${r.from === 'mac' ? 'Mac' : 'iPhone'}で作られたファイル`;
+  if (r.gone.length)
+    return confirmSheet(
+      '消した記録を戻しますか？',
+      `${file}には、この端末で消したことになっている記録や設定が${count(r.gone.length)}件あります。「戻す」を押すと、このファイルの内容で戻します。ほかの記録は変わりません。`,
+      '戻す',
+      async () => {
+        await S.put(r.gone);
+        ui.period = curPeriod();
+        render();
+        toast(`${count(r.gone.length)}件を戻しました`);
+      },
+    );
+  if (!r.entries)
+    return confirmSheet('このファイルには記録がありません', `${file}には、カテゴリや設定だけが入っていて、記録は0件です。別の日時のファイルを選んでください。`);
+  confirmSheet('新しい内容はありません', `${file}の記録は${count(r.entries)}件で、すべてこの端末に入っています。この端末の記録は${count(S.entryCount())}件です。`);
+}
 
 Object.assign(changed, {
   pack: onFile(async (file) => {
     const r = S.readPack(await file.text());
-    if (!r.changed) return toast('新しい内容はありません。すでにそろっています');
+    if (!r.changed) return nothingNew(r);
     confirmSheet(
       '読み込みますか？',
-      `${when(r.createdAt)} に${r.from === 'mac' ? 'Mac' : 'iPhone'}で作られたファイルです。記録${r.tx}件と、設定${r.changed - r.tx}件を取り込みます。`,
+      `${when(r.createdAt)} に${r.from === 'mac' ? 'Mac' : 'iPhone'}で作られたファイルです。記録${r.tx}件と、設定${r.changed - r.tx}件を取り込みます。${r.gone.length ? `このほかに、この端末で消した${count(r.gone.length)}件は、消したままにします。` : ''}`,
       '読み込む',
       async () => {
         await S.applyPack(r.rows);
