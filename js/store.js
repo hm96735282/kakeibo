@@ -24,6 +24,9 @@ const emit = (what) => {
   if (what === 'data') cache = {};
   subs.forEach((f) => f(what));
 };
+// 記録を読み終えたか。読み終える前に数えると、0件のまま覚えてしまう
+let ready = false;
+export const isReady = () => ready;
 
 // 「読んで書き戻す」処理を1つずつ順に行い、同時に動いたときに片方の変更が消えるのを防ぐ
 let queue = Promise.resolve();
@@ -123,6 +126,7 @@ export async function init() {
   }
   // 前の版で2つ並んだ同じ名前のタグをまとめる
   if (joinTwins(recs).length) await store([...recs.values()].filter((r) => r.kind === 'tag').slice(0, 1), true);
+  ready = true;
   navigator.storage?.persist?.().catch(() => {});
   channel?.addEventListener('message', async () => {
     await inOrder(async () => {
@@ -154,7 +158,7 @@ export const live = (id) => recs.has(id) && !recs.get(id).deleted;
 
 // ---------- 読み出し ----------
 export const all = (kind) => [...recs.values()].filter((r) => r.kind === kind && !r.deleted).map((r) => ({ ...r.data, id: r.id }));
-export const memo = (k, fn) => (cache[k] ??= fn());
+export const memo = (k, fn) => (ready ? (cache[k] ??= fn()) : fn());
 // 記録に付いたタグから、大（categoryId）・中（genreId）・小（subId）カテゴリを求める
 export const view = () => memo('view', () => tagView(new Map(all('tag').map(({ id, ...t }) => [id, t]))));
 // 以前の「払い戻し済み」（done）は「立替払い」として扱う
