@@ -2,7 +2,7 @@
 import * as L from './lib.js';
 import * as M from './money.js';
 import * as S from './store.js';
-import { asset, rate } from './assets.js';
+import { asset, lotsOf, rate } from './assets.js';
 import { h } from './html.js';
 import { OLD_FORM } from './legacy.js';
 import { FAR, signed, today, yen } from './lib.js';
@@ -109,7 +109,7 @@ function valueRows(day, moves = S.moves()) {
         from = d || old;
       const r = {
         ...a,
-        cost: i.cost ?? a.amount,
+        cost: i.cost ?? sum(lotsOf(a).filter((x) => x.date <= day).map((x) => x.amount)),
         book: i.type === 'stock' ? i.book : i.left,
         day,
         last: old && { date: old.date, price: old.amount },

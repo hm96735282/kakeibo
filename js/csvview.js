@@ -15,6 +15,7 @@ import { giveFile, onFiles } from './transfer.js';
 import { catPath, head, option, toast, ui } from './ui.js';
 
 const CHANGED = {
+  type: 'まとめ方',
   tags: 'カテゴリ',
   memo: 'メモ',
   acct: '口座',

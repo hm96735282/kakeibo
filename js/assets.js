@@ -133,6 +133,15 @@ export function payNames(list) {
   });
   return names.length > 3 ? `${names.slice(0, 3).join('、')}、ほか${names.length - 3}種類` : names.join('、');
 }
+// 債券の、買った分ごとの記録（買い足しも含む）。古い順
+export const lotsOf = (a) => [a, ...S.moves().filter((m) => m.type === 'more' && m.assetId === a.id)].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+// 債券を買った分ごとに見せるか。最初の時価（か一部の償還）が入るまでと、額面あたりの単価が違うあいだだけ
+export const lotsApart = (a, day) => {
+  const l = lotsOf(a).filter((x) => x.date <= day);
+  if (l.length < 2 || S.moves().some((m) => m.assetId === a.id && m.type !== 'more' && m.date <= day)) return false;
+  return !l.every((x) => x.qty && l[0].qty && Math.abs(x.amount * l[0].qty - l[0].amount * x.qty) <= Math.max(x.qty, l[0].qty));
+};
+export const isMoreBond = (f) => (f.mt || f.type) === 'more' && asset(f.assetId)?.type === 'deposit';
 export const FROM = { repay: 'debt', pay: 'due', waive: 'due', back: 'deposit', sell: 'stock' };
 // 銘柄ごとの、最後に買った日
 const lastBuys = () =>

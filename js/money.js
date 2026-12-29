@@ -5,9 +5,9 @@
 //   asset:  借金   { type: 'debt', name, lender, amount: これから払う合計, monthly, day, payFrom, opening }
 //           預けた { type: 'deposit', form, name, amount, due, opening }
 //           株式   { type: 'stock', name, acct: 'nisa' | 'nisaG' | 'nisaT' | 'tokutei', opening: { cost, book } | なし }
-//   move:   同じ借金に借り足した { type: 'more', assetId, amount }
+//   move:   同じ借金に借り足した、同じ債券を買い足した { type: 'more', assetId, amount, qty: 債券の額面 }
 //           返した { type: 'repay', assetId, amount, left: 返したあとの残り（指定したときだけ） }
-//           戻った { type: 'back', assetId, amount, part }     買った { type: 'buy', assetId, amount }
+//           戻った { type: 'back', assetId, amount, part, held, sold }（held と sold は、債券の一部が償還されたときの額面）     買った { type: 'buy', assetId, amount }
 //           売った { type: 'sell', assetId, amount, tax, held, sold }（held と sold は一部だけのとき）
 //           株数だけが増えた { type: 'shares', assetId, amount: 0, qty, why: 'split' 株式分割 | 'moved' 移管 }  額は動かない
 //           時価   { type: 'value', assetId, amount, rate }（預けたお金や債券では、年末の額。rate なし）    合わせた { type: 'set', amount: 実際の額 }（以前の画面で入れたものだけ。口座の残高は入力しない）
@@ -45,7 +45,8 @@ export const taxOn = (acct, gain, rate = RATE) => (/^nisa/.test(acct || '') ? 0 
 const byTime = (a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.at || 0) - (b.at || 0));
 
 // 含めない記録が、預金・現金をいくら動かしていたか
-const moved = (kind, r) => {
+const moved = (kind, r, a) => {
+  if (kind === 'more') return a?.type === 'deposit' ? -r.amount : r.amount;
   if (kind === 'income' || kind === 'back') return r.amount;
   if (kind === 'sell') return r.amount - (r.tax || 0);
   return kind === 'buy' || (kind === 'tx' && !r.due && !r.refund) || (kind === 'open' && !r.opening) ? -r.amount : 0;
@@ -77,7 +78,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
       a = items.get(r.assetId),
       it = s.items.get(r.assetId);
     if (r.hide && seen) {
-      s.gone += moved(kind, r);
+      s.gone += moved(kind, r, a);
       continue;
     } // 設定で含めない仕送りや証券会社との取引。なかったものとし、除いた預金・現金の合計だけを残す
     if (a?.type === 'deposit') e.form = a.form;
@@ -116,8 +117,8 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
       continue; // 消した資産の動き
     else if (kind === 'more') {
       if (it) it.left += r.amount;
-      else s.items.set(a.id, { id: a.id, type: 'debt', left: r.amount });
-      e.cash = r.amount;
+      else s.items.set(a.id, { id: a.id, type: a.type, left: r.amount });
+      e.cash = a.type === 'debt' ? r.amount : -r.amount;
     } else if (kind === 'repay') {
       if (!it) continue;
       const paid = Math.min(r.amount, it.left),
@@ -128,7 +129,7 @@ export function run({ start, txs = [], incomes = [], assets = [], moves = [], le
       e.paid = paid; // 繰り上げて減った利息は利益
     } else if (kind === 'back') {
       if (!it) continue;
-      const left = r.part ? Math.max(0, it.left - r.amount) : 0,
+      const left = r.held ? it.left - Math.round(it.left * Math.min(1, r.sold / r.held)) : r.part ? Math.max(0, it.left - r.amount) : 0,
         over = r.amount - (it.left - left);
       e.cash = r.amount;
       it.left = left;
@@ -203,14 +204,14 @@ export function statement(log, start, end) {
     else if (kind === 'tx') s.expenses.push(r);
     else if (kind === 'open' && r.type === 'debt') {
       if (e.cash) s.loans.push(r);
-    } else if (kind === 'more') s.loans.push(r);
+    } else if (kind === 'more' && !e.form) s.loans.push(r);
     else if (kind === 'repay') {
       if (e.cash) s.repaid.push({ ...r, amount: -e.cash });
     } else if (kind === 'pay') s.paid.push({ ...r, amount: -e.cash });
     else {
       if (e.interest) s.incomes.push({ type: 'interest', amount: e.interest, date: e.date });
       move(
-        kind === 'open' && r.type === 'deposit' ? formOf(r.form).out : kind === 'back' ? formOf(e.form).back : kind,
+        kind === 'more' ? formOf(e.form).out : kind === 'open' && r.type === 'deposit' ? formOf(r.form).out : kind === 'back' ? formOf(e.form).back : kind,
         e.cash - (e.interest || 0),
       );
     }

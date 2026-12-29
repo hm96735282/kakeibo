@@ -368,13 +368,13 @@ function known(ctx) {
     } else if (a && ['more', 'repay', 'back', 'buy', 'sell', 'value'].includes(m.type))
       add(
         m.id,
-        { more: '借入', repay: '借金返済', back: formOf(a.form).backName, buy: '株式購入', sell: '株式売却', value: '時価' }[m.type],
+        { more: a.type === 'deposit' ? formOf(a.form).outName : '借入', repay: '借金返済', back: formOf(a.form).backName, buy: '株式購入', sell: '株式売却', value: '時価' }[m.type],
         m,
         {
           amount: m.amount + (m.type === 'repay' ? fee(m.id) : 0),
           asset: a.id,
           name: a.name,
-          who: m.type === 'more' ? a.lender : m.place,
+          who: m.type === 'more' && a.type === 'debt' ? a.lender : m.place,
           acct: ACCT[a.acct],
           cat: m.type === 'more' && a.loan ? '奨学金 > 貸与型' : '',
           sold: m.sold,
@@ -540,6 +540,57 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
       a.v.date !== b.v.date ? (a.v.date < b.v.date ? -1 : 1) : ORDER[defOf(a.kind).type] - ORDER[defOf(b.kind).type] || a.line - b.line,
     );
   let tick = ctx.now || 0;
+  // 同じ名前の債券は、株式と同じように1つの銘柄にまとめ、2回目からの購入は買い足し（move の more）にする（本人の希望）。
+  // 前に別々に入れた同じ名前の債券も、動きの付いていないものは買い足しに直す。まとめる先は、動きの付いているもの、手で入れたもの、早く買ったものの順
+  const joins = new Map(), // 債券の購入のID → まとめる先の資産のID
+    folds = [], // 行のない記録の書き直し
+    folded = [],
+    isBondAsset = (a) => a.type === 'deposit' && a.form === '債券',
+    onRows = going.filter((it) => it.on),
+    lends = onRows.filter((it) => defOf(it.kind).type === 'lend' && defOf(it.kind).form === '債券'),
+    bondNames = new Map(
+      [...lends, ...onRows.filter((it) => ['back', 'value'].includes(defOf(it.kind).type) && ctx.assets.some((a) => isBondAsset(a) && same(a.name, it.v.name)))].map(
+        (it) => [nameKey(it.v.name), it.v.name],
+      ),
+    ),
+    end = M.run(full, FAR).items,
+    rewrite = (r, kind, data) => {
+      const d = { ...data };
+      delete d.id;
+      delete d.csv;
+      // 本人が直した記録は、直した印（内容と合わない csv）を残す
+      if (r.data.csv) d.csv = r.data.csv === mark(r.data) ? mark(d) : 'x';
+      hold(r.id, kind, d);
+      folds.push({ id: r.id, kind, data: d });
+    };
+  for (const [k, name] of bondNames) {
+    // CSVで「みほん国債（2024年5月）」のように書き分けているなら、分けたまま使う
+    if (onRows.some((it) => !it.v.deal && it.v.name && nameKey(it.v.name) !== k && nameKey(it.v.name).startsWith(k) && /（\d{4}[年/].*）$/.test(it.v.name))) continue;
+    const old = ctx.assets.filter((a) => isBondAsset(a) && nameKey(a.name) === k),
+      dead = new Set((ctx.dropped || []).filter((a) => nameKey(a.name) === k).map((a) => a.id)),
+      refs = new Set(ctx.moves.map((m) => m.assetId)),
+      rows = lends.filter((it) => nameKey(it.v.name) === k),
+      day = (a) => `${a.date}|${a.id}`,
+      rank = (a) => (refs.has(a.id) ? (end.get(a.id)?.left > 0 ? 0 : 1) : a.opening || !a.csv ? 2 : 3),
+      fresh = rows.filter((it) => !old.some((a) => a.id === it.id)).map((it) => ({ id: it.id, date: it.v.date })),
+      head = [...old].sort((a, b) => rank(a) - rank(b) || (day(a) < day(b) ? -1 : 1))[0] || fresh.sort((a, b) => (day(a) < day(b) ? -1 : 1))[0];
+    if (!head) continue;
+    // 早い月の報告書をあとから読むと、まとめる先より前の日付の買い足しが付く
+    if (old.includes(head)) assets.set(head.id, head);
+    const lots = old.filter((a) => a !== head && !refs.has(a.id) && !a.opening && !a.was && (!a.due || a.due === head.due)),
+      apart = new Set(old.filter((a) => a !== head && !lots.includes(a)).map((a) => a.id));
+    for (const it of rows) if (it.id !== head.id && !apart.has(it.id)) joins.set(it.id, head.id);
+    for (const a of lots) {
+      const { type, form, name: n, due, broker, ...rest } = a;
+      if (!mine.has(a.id)) {
+        assets.delete(a.id);
+        rewrite(ctx.record(a.id), 'move', { ...rest, type: 'more', assetId: head.id });
+      }
+    }
+    if (lots.length) folded.push({ name, n: lots.length + 1 });
+    // なくなる資産（移管として入れていた分）に付いていた動きを、まとめる先に移す
+    for (const m of ctx.moves) if (dead.has(m.assetId) && !mine.has(m.id)) rewrite(ctx.record(m.id), 'move', { ...ctx.record(m.id).data, assetId: head.id });
+  }
   const make = (it, id, kind, data) => {
     const r = ctx.record(id),
       was = r && !r.deleted ? r : null,
@@ -557,8 +608,12 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
   };
   const label = (a) => (a.type === 'stock' ? `${a.name}（${ACCT[a.acct]}）` : a.name);
   // 名前から、結び付ける相手を探す。同じ名前がいくつもあるときは「国民年金（2024年5月）」のように書いて区別する
-  const target = (it, list, word) => {
-    const n = it.v.name,
+  const target = (it, all, word) => {
+    // 買い足しのある債券は、いちばん早い購入の日から持っている
+    const first = new Map();
+    for (const m of moves.values()) if (m.type === 'more' && !(first.get(m.assetId) <= m.date)) first.set(m.assetId, m.date);
+    const list = all.map((a) => (a.type === 'deposit' && first.get(a.id) < a.date ? { ...a, date: first.get(a.id) } : a)),
+      n = it.v.name,
       by = (it.v.asset ? list.filter((a) => a.id === it.v.asset) : list).filter(
         (a) =>
           a.date <= it.v.date &&
@@ -696,12 +751,26 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
         it.info = '新しい借金';
       }
     } else if (K.type === 'lend') {
-      const old = ctx.record(id);
+      const old = ctx.record(id),
+        to = joins.get(id);
+      if (to) {
+        it.to = to;
+        // 本人が直した記録は、直した内容のまま買い足しにする
+        if (old && !old.deleted && old.kind === 'asset' && old.data.csv !== mark(old.data)) {
+          const { form, name, due, broker, ...rest } = old.data;
+          rewrite({ ...old, data: { ...rest, csv: 'x' } }, 'move', { ...rest, type: 'more', assetId: to });
+          continue;
+        }
+        make(it, id, 'move', { type: 'more', assetId: to, ...base, ...(v.qty && { qty: v.qty }), ...extra });
+        it.info = [it.info, '同じ債券の買い足し'].filter(Boolean).join('・');
+        continue;
+      }
       make(it, id, 'asset', {
         type: 'deposit',
         form: K.form,
         name: v.name,
         ...base,
+        ...(v.qty && { qty: v.qty }),
         due: (!old?.deleted && old?.data.due) || null,
         ...extra,
         ...(v.broker && { broker: true }),
@@ -798,15 +867,21 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
           .filter(Boolean)
           .join('・');
       } else if (K.type === 'back') {
-        const part = K.form !== '債券' && v.amount < x.left;
-        make(it, id, 'move', { type: 'back', assetId: a.id, ...base, ...(part && { part: true }), ...(memo && { memo }) });
+        const part = K.form !== '債券' && v.amount < x.left,
+          // 債券の一部が償還されたときは、額面の割合で簿価を分ける
+          book = v.held ? Math.round((x.left * v.sold) / v.held) : x.left,
+          d = v.amount - book;
+        make(it, id, 'move', {
+          type: 'back',
+          assetId: a.id,
+          ...base,
+          ...(part && { part: true }),
+          ...(v.held && { held: v.held, sold: v.sold }),
+          ...(memo && { memo }),
+        });
         it.info = part
           ? `一部だけ。残り ${nice(x.left - v.amount)}`
-          : v.amount > x.left
-            ? `利息 ${nice(v.amount - x.left)}`
-            : v.amount < x.left
-              ? `損失 ${nice(x.left - v.amount)}`
-              : '';
+          : [v.held && `一部だけ。残り ${nice(x.left - book)}`, d > 0 && `利息 ${nice(d)}`, d < 0 && `損失 ${nice(-d)}`].filter(Boolean).join('・');
       } else {
         const over = Math.max(0, v.amount - x.left),
           off = v.amount - over,
@@ -880,6 +955,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     );
   // 新しいカテゴリの親も一緒に足す
   for (const m of [...earn.made].reverse()) if ([...news.values()].some((n) => n.data.parent === m.id)) news.set(m.id, m);
+  for (const r of folds) out.set(r.id, r);
   for (const r of list) out.set(r.id, { id: r.id, kind: r.kind, data: r.data, ...(r.deleted && { deleted: true }) });
   // 報告書での銘柄の名前を、資産に覚えさせる。次からは、家計簿で名前を変えても結び付く
   for (const it of items) {
@@ -891,6 +967,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
   }
   return {
     after: ledger(),
+    folded,
     items,
     list: [...earn.made.filter((m) => news.has(m.id)), ...out.values()],
     cats: [...news.values()].map((m) => m.data.name),
