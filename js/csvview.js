@@ -9,14 +9,19 @@ import { ACCT, acctName } from './names.js';
 import { SHARE_KINDS, compareHeld, isRakuten, planReports, readReport, statementRows } from './rakuten.js';
 import { actions, changed, typed, views } from './registry.js';
 import { render } from './screen.js';
-import { earnMaker } from './tagedit.js';
+import { earnMaker, spendMaker } from './tagedit.js';
 import { LOAN_ID } from './tags.js';
 import { giveFile, onFiles } from './transfer.js';
 import { catPath, head, option, toast, ui } from './ui.js';
 
 const CHANGED = {
   type: 'まとめ方',
-  tags: 'カテゴリ',
+  cat: 'カテゴリ',
+  marks: '集計タグ',
+  date: '日付',
+  due: '支払い状況',
+  refund: '立替払い',
+  ref: '記録ID',
   memo: 'メモ',
   acct: '口座',
   sold: '売った数',
@@ -48,8 +53,15 @@ const st = () =>
     links: new Map(),
     shares: new Map(),
     prices: new Map(),
+    cats: new Map(),
   });
 const stored = (list) => list.map((t) => ({ id: t.id, ...S.record(t.id).data }));
+// CSVの記録ID → 記録のID。消した記録も覚えておき、読み直しで戻らないようにする
+const refs = () => {
+  const m = new Map();
+  for (const r of S.recs.values()) if (r.data?.ref && (!r.deleted || !m.has(r.data.ref))) m.set(r.data.ref, r.id);
+  return m;
+};
 const ctx = () => ({
   start: S.start(),
   today: today(),
@@ -65,7 +77,12 @@ const ctx = () => ({
   loan: LOAN_ID,
   pathOf: S.pathOf,
   catOf: (t) => catPath(S.describe(t)),
-  earnMaker: earnMaker,
+  earnMaker,
+  spendMaker,
+  groups: S.groups(),
+  refs: refs(),
+  catMemo: S.setting('csvCats', {}),
+  catPicks: ui.csv?.cats,
 });
 // 楽天証券の報告書は、銘柄の結び付けを変えるたびに行を作り直す
 const made = (u) => (u.reports ? statementRows(u.reports, ctx(), u.links, u.shares, u.prices) : { rows: u.rows });
@@ -92,6 +109,7 @@ const csvLine = (it, more = '') => {
           .catOf({ tags: S.pathOf(v.leaf) })
           .join(' › ')),
     it.info,
+    v.marks?.map((m) => `#${m}`).join(' '),
     v.memo,
   ]
     .filter(Boolean)
@@ -107,8 +125,15 @@ const changes = (it) => {
     ...new Set(
       (it.recs || []).flatMap((r) => {
         const was = S.record(r.id)?.data || {};
+        const split = (d) => ({
+          ...d,
+          cat: (d.tags || []).filter((x) => !S.record(x)?.data.group),
+          marks: (d.tags || []).filter((x) => S.record(x)?.data.group).sort(),
+        });
+        const a = split(was),
+          b = split(r.data);
         return Object.keys(CHANGED)
-          .filter((k) => JSON.stringify(was[k] || '') !== JSON.stringify(r.data[k] || ''))
+          .filter((k) => JSON.stringify(a[k] || '') !== JSON.stringify(b[k] || ''))
           .map((k) => CHANGED[k]);
       }),
     ),
@@ -138,6 +163,17 @@ const guide = () =>
       b = use(k, false);
     return h`<div class="row"><span class="mid"><span class="t wrap">${k}</span><span class="s wrap cols">${a && h`<b>${a}</b>`}${b ? `${a ? '　' : ''}${b}` : ''}</span>${note ? h`<span class="s wrap">${note}</span>` : ''}</span></div>`;
   })}</div></section>`;
+// 家計簿にない支出のカテゴリ。新しく足すか、今あるカテゴリを使うかを選ぶ
+const pathsCard = (list) => {
+  const cats = S.categories().flatMap((c) => [[c], ...c.genres.flatMap((g) => [[c, g], ...g.subs.map((x) => [c, g, x])])]),
+    news = list.filter((x) => !x.to).length,
+    // いちばん下の名前が同じカテゴリを、先に並べる
+    first = (x) => [...cats].sort((a, b) => (b.at(-1).name === x.path.at(-1)) - (a.at(-1).name === x.path.at(-1)));
+  return h`<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${(news || list.some((x) => x.set)) && 'open'}><summary>家計簿にない支出のカテゴリ（${list.length.toLocaleString()}件）</summary><p class="sub" style="margin:6px 0 12px">そのまま取り込むと、新しいカテゴリとして足します。今あるカテゴリに入れるときは、選んでください。次からは覚えています。</p>${list.map(
+    (x) =>
+      h`<label class="field" style="display:block;padding:10px 0"><span style="display:block;width:auto;margin-bottom:4px">${x.name}<small style="display:inline">（${x.n.toLocaleString()}件）</small></span><select data-i="csv-cat" style="width:100%" data-key="${x.key}">${option('', '新しく足す', x.to)}${first(x).map((l) => option(l.at(-1).id, l.map((n) => n.name).join(' > '), x.to))}</select></label>`,
+  )}</details></section>`;
+};
 // 買った記録がなく、最初に出てきた月に移管で入ったものとする銘柄
 const firstsCard = (list) =>
   h`<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${list.length <= 5 && 'open'}><summary>移管として入れる銘柄（${list.length.toLocaleString()}件）</summary><p class="sub" style="margin:6px 0 12px">買った記録がないので、最初に出てきた月に、ほかの証券会社から移したものとして「株式購入」「債券購入」に入れます。預金・現金は、買った額だけ減ります。買った額は、報告書の平均取得単価から計算し、なければ最初の評価額を仮に使います。取り込んだあと、「履歴」から日付も額も直せます。</p><div class="rows">${list.map(
@@ -198,7 +234,7 @@ function start(u) {
   return h`${u.error ? h`<section class="card" role="alert"><h2>読み込めませんでした</h2><p class="late" style="margin:6px 0 0;overflow-wrap:anywhere">${u.error}</p></section>` : ''}<section class="card"><h2>1. ひな形を埋める</h2><p class="sub" style="margin:6px 0 12px">収入も支出も資産も、1件を1行に書きます。列はどの区分でも同じです。NumbersやExcelで埋めて、CSVで書き出します。説明と例の行は、残したままでも読み込みません。</p><div class="btns"><button class="btn pri" data-a="csv-template">ひな形を書き出す</button><button class="btn" data-a="csv-list">今ある資産・借金・未払いを書き出す</button></div></section>
       <section class="card"><h2>楽天証券の取引残高報告書</h2><p class="sub" style="margin:6px 0 12px">CSVをそのまま読み込めます。何か月分でも、まとめて選べます。売買と配当・分配金、基準日の時価が入ります。新規公開（IPO）の応募、債券、株式分割、他社からの移管にも対応しています。NISAは枠ごとに分けます。もう記録があるものは、選ぶまで入りません。ファイル名の日付を基準日にするので、名前は変えないでください。</p>${file('報告書を選ぶ', 'pri')}</section>
       <section class="card"><h2>Claudeに書類から作ってもらう</h2><p class="sub" style="margin:6px 0 12px">給与明細や、証券会社・年金などの書類と、この説明をClaudeに渡すと、同じ形のCSVにしてもらえます。説明には、カテゴリの名前が入ります。記録や金額は入りません。</p><div class="btns"><button class="btn pri" data-a="csv-memo-copy">説明をコピー</button><button class="btn" data-a="csv-memo">説明を書き出す</button></div>${u.memo ? h`<textarea class="td-in" rows="8" readonly aria-label="Claudeに渡す説明" style="margin-top:12px">${memo()}</textarea>` : ''}</section>
-      <section class="card"><h2>2. CSVを読み込む</h2><p class="sub" style="margin:6px 0 12px">読み込んだ内容を確かめてから保存します。同じCSVを読み直しても、二重にはなりません。読み込んだCSVは、どこにも送りません。</p>${file('ファイルを選ぶ', 'pri')}<details class="bulk" ${u.paste && 'open'}><summary>文字を貼り付けて読み込む</summary><textarea class="td-in" data-i="csv-paste" rows="6" placeholder="${COLS.join(',')}" aria-label="CSVの文字" style="margin-top:10px">${u.paste}</textarea><button class="btn" data-a="csv-read" style="margin-top:10px">内容を確かめる</button></details></section>${guide()}`;
+      <section class="card"><h2>2. CSVを読み込む</h2><p class="sub" style="margin:6px 0 12px">読み込んだ内容を確かめてから保存します。同じCSVを読み直しても、二重にはなりません。「記録ID」の列があるCSV（カーライフなど）は、日付や金額を直して読み直しても、同じ記録が変わります。読み込んだCSVは、どこにも送りません。</p>${file('ファイルを選ぶ', 'pri')}<details class="bulk" ${u.paste && 'open'}><summary>文字を貼り付けて読み込む</summary><textarea class="td-in" data-i="csv-paste" rows="6" placeholder="${COLS.join(',')}" aria-label="CSVの文字" style="margin-top:10px">${u.paste}</textarea><button class="btn" data-a="csv-read" style="margin-top:10px">内容を確かめる</button></details></section>${guide()}`;
 }
 function check(u) {
   const m = made(u),
@@ -206,13 +242,15 @@ function check(u) {
     of = (s) => p.items.filter((it) => it.st === s),
     news = of('new'),
     edits = of('change'),
+    gones = of('gone'),
     asks = of('check'),
     sames = of('same'),
     bads = of('bad'),
     n = p.items.filter((it) => it.on).length;
-  return h`${u.reports ? reportCards(u, m, p) : ''}<section class="card"><h2>${u.name}</h2><div class="rows">${[
+  return h`${u.reports ? reportCards(u, m, p) : ''}${p.paths.length ? pathsCard(p.paths) : ''}<section class="card"><h2>${u.name}</h2><div class="rows">${[
     ['新しく入る', news],
     ['内容を変える', edits],
+    ['消す', gones],
     ['確かめてほしい', asks],
     ['取り込み済み（何もしない）', sames],
     ['入れられない', bads],
@@ -221,7 +259,7 @@ function check(u) {
     .map(
       ([t, l]) =>
         h`<div class="row"><span class="mid"><span class="t">${t}</span></span><span class="amt num">${l.length.toLocaleString()}件</span></div>`,
-    )}</div>${!p.items.length ? h`<p class="sub" style="margin-top:8px">${u.skipped ? '説明と例の行しかありません。その下に、記録を書いてください。' : '記録の行がありません。'}</p>` : ''}${u.unknown.length ? h`<p class="sub late" style="margin-top:8px">知らない列（${u.unknown.join('、')}）は読みません。</p>` : ''}${p.cats.length ? h`<p class="sub" style="margin-top:8px">家計簿にない収入のカテゴリ（${p.cats.join('、')}）を足します。</p>` : ''}
+    )}</div>${!p.items.length ? h`<p class="sub" style="margin-top:8px">${u.skipped ? '説明と例の行しかありません。その下に、記録を書いてください。' : '記録の行がありません。'}</p>` : ''}${u.unknown.length ? h`<p class="sub late" style="margin-top:8px">知らない列（${u.unknown.join('、')}）は読みません。</p>` : ''}${p.cats.length ? h`<p class="sub" style="margin-top:8px">家計簿にない収入のカテゴリ（${p.cats.join('、')}）を足します。</p>` : ''}${p.noMarks.length ? h`<p class="sub late" style="margin-top:8px">家計簿にない集計タグ（${p.noMarks.join('、')}）は付けません。設定の「集計タグ」で作ってから読み直すと、付きます。</p>` : ''}
       ${part(
         '入れられない',
         u.reports ? 'ほかの行は取り込めます。' : 'ほかの行は取り込めます。直したCSVを読み直せば、残りだけが入ります。',
@@ -241,6 +279,11 @@ function check(u) {
         edits.map((it) => tick(it, changes(it))),
       )}
       ${part(
+        '消す',
+        'CSVで1件の分け方が変わり、なくなった行です。残すと、金額が二重になることがあります。',
+        gones.map((it) => tick(it)),
+      )}
+      ${part(
         '新しく入る',
         '',
         news.map((it) => tick(it)),
@@ -255,7 +298,7 @@ function check(u) {
       <div class="btns" style="margin-top:14px"><button class="btn" data-a="csv-clear">やめる</button>${file('別のファイルを選ぶ', '')}<button class="btn pri" data-a="csv-go" ${!n && raw('disabled')}>${n.toLocaleString()}件を取り込む</button></div></section>${bads.length && !u.reports ? guide() : ''}`;
 }
 const done = (u) =>
-  h`<section class="card"><h2>${[u.undo.fresh && `${u.undo.fresh.toLocaleString()}件を取り込みました`, u.undo.edits && `${u.undo.edits.toLocaleString()}件の内容を変えました`].filter(Boolean).join('。')}</h2><p class="sub" style="margin:6px 0 12px">「履歴」や「資産」で確かめられます。「元に戻す」は、家計簿を閉じるまで使えます。</p><div class="btns"><button class="btn" data-a="csv-undo">元に戻す</button><button class="btn pri" data-a="csv-clear">閉じる</button></div></section>`;
+  h`<section class="card"><h2>${[u.undo.fresh && `${u.undo.fresh.toLocaleString()}件を取り込みました`, u.undo.edits && `${u.undo.edits.toLocaleString()}件の内容を変えました`, u.undo.gone && `${u.undo.gone.toLocaleString()}件を消しました`].filter(Boolean).join('。')}</h2><p class="sub" style="margin:6px 0 12px">「履歴」や「資産」で確かめられます。「元に戻す」は、家計簿を閉じるまで使えます。</p><div class="btns"><button class="btn" data-a="csv-undo">元に戻す</button><button class="btn pri" data-a="csv-clear">閉じる</button></div></section>`;
 const give = (text, name) => giveFile(new File([text], name, { type: 'text/csv' }));
 let busy = false;
 // files: [{ name, text }]。楽天証券の報告書は何枚でも、ひな形のCSVは1つずつ読む
@@ -330,9 +373,10 @@ Object.assign(actions, {
         olds = live.map((r) => ({ id: r.id, kind: r.kind, data: S.record(r.id).data })),
         ids = p.list.filter((r) => !live.includes(r)).map((r) => r.id);
       await S.put(p.list);
-      const edits = going.filter((it) => it.had || it.now !== undefined).length;
+      const gone = going.filter((it) => it.gone).length,
+        edits = going.filter((it) => it.had || it.now !== undefined).length - gone;
       ui.csv = null;
-      st().undo = { olds, ids, edits, fresh: going.length - edits };
+      st().undo = { olds, ids, edits, gone, fresh: going.length - edits - gone };
       render();
     } finally {
       busy = false;
@@ -369,6 +413,10 @@ const keepPicks = (fn) => {
 };
 
 Object.assign(changed, {
+  'csv-cat': (el) => {
+    st().cats.set(el.dataset.key, el.value);
+    render(true);
+  },
   'csv-price': (el) => keepPicks((u) => u.prices.set(el.dataset.key, el.value.trim())),
   'csv-on': (el) => {
     st().picks.set(Number(el.dataset.line), el.checked);
