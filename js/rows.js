@@ -1,7 +1,7 @@
 // 記録の一覧の行
 import * as L from './lib.js';
 import * as S from './store.js';
-import { asset, assetName, feeOf, itemOf, partsOf, payFee, payNames, paysOf } from './assets.js';
+import { asset, assetName, feeOf, isMoreBond, itemOf, partsOf, payFee, payNames, paysOf } from './assets.js';
 import { lentIn } from './basis.js';
 import { h } from './html.js';
 import { FAR, signed, sum, yen } from './lib.js';
@@ -200,8 +200,9 @@ export function entries() {
       });
       continue;
     }
+    const bond = isMoreBond(m);
     const [ic, title] = {
-      more: ['💳', '追加の借入'],
+      more: bond ? [formOf(a.form).icon, formOf(a.form).outName] : ['💳', '追加の借入'],
       repay: ['💳', '借金返済'],
       waive: ['⏳', '払わないことにした分'],
       back: [formOf(a?.form).icon, formOf(a?.form).backName],
@@ -217,7 +218,9 @@ export function entries() {
       entry: 'move',
       split:
         m.type === 'more'
-          ? 'borrow'
+          ? bond
+            ? formOf(a.form).out
+            : 'borrow'
           : m.type === 'back'
             ? formOf(a?.form).back
             : ['repay', 'pay', 'buy', 'sell'].includes(m.type)
@@ -230,15 +233,17 @@ export function entries() {
             [assetName(a), m.auto && '自動で記録', feeOf(m) && `ほかに利息・手数料 ${yen(feeOf(m).amount)}`].filter(Boolean).join('・'),
             a?.loan ? [S.pathOf(S.loanNode()?.id)] : [],
           )
-        : a?.loan && loanCat()),
+        : bond
+          ? outParts(m, formOf(a.form).out, assetName(a))
+          : a?.loan && loanCat()),
       ...(m.type === 'repay' && { side: 'tx', flow: true, sumName: '借金返済', amount: e?.paid ?? m.amount }),
-      ...(m.type === 'more' && { side: 'income', flow: true, sumName: '借入' }),
+      ...(m.type === 'more' && (bond ? { side: 'tx', flow: true, sumName: formOf(a.form).outName } : { side: 'income', flow: true, sumName: '借入' })),
       ...(m.type === 'back' && { side: 'income', flow: true, sumName: formOf(a?.form).backName, moved: m.amount - (e?.interest || 0) }),
       icon: a?.loan ? '🎓' : ic,
       title: a?.loan ? `${loanName()}の${title}` : title,
       sub: [a && assetName(a), m.auto && '自動で記録', m.type === 'refund' && '収支に数えない', m.memo],
       value: m.type === 'shares' ? `+${m.qty.toLocaleString()}株` : ((v) =>
-        ['repay', 'pay', 'buy'].includes(m.type) ? signed(-v) : ['more', 'back', 'sell'].includes(m.type) ? signed(v) : yen(v))(
+        bond || ['repay', 'pay', 'buy'].includes(m.type) ? signed(-v) : ['more', 'back', 'sell'].includes(m.type) ? signed(v) : yen(v))(
         m.type === 'repay' && e?.paid !== undefined ? e.paid : m.amount,
       ),
       note: m.type === 'back' ? (e?.interest ? g(e.interest, '利息') : g(e?.gain)) : m.type === 'set' ? g(e?.adj, '差') : g(e?.gain),

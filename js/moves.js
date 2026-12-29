@@ -21,6 +21,7 @@ import {
   rate,
   swapOf,
   tagsOf,
+  isMoreBond,
 } from './assets.js';
 import { touch } from './dom.js';
 import { dueBase, dueGroups, duesOf, payError, payInit, payPlan } from './dues.js';
@@ -115,7 +116,7 @@ function liveText(f) {
     const left = before(f)?.left || 0,
       v = num(f.amount);
     if (v === null) return '';
-    if (f.part === 'some') return total('残り', yen(Math.max(0, left - v)));
+    if (f.part === 'some') return total('残り', yen(f.held ? left - Math.round((left * n0(f.sold)) / n0(f.held)) : Math.max(0, left - v)));
     const d = v - left;
     return total(d < 0 ? '損失' : '利息', signed(d), '戻ってきた額 − 預けた額の残り');
   }
@@ -224,7 +225,9 @@ const MOVES = {
           : ''
     }${borrowForm(f)}${!f.id && f.loan ? note('貸与型は、あとで返すお金です。実収入には数えず、借金として「資産」に残します。返したときは、「支出」の区分「借金返済」で記録します。') : ''}`,
   more: (f) =>
-    h`${field('どの借金', h`<span>${assetName(asset(f.assetId))}</span>`)}${moneyField(f, 'amount', '追加で借りた額')}${dateField(f)}${note('同じ借金の残りと、預金・現金が増えます。奨学金のように、何回かに分けて受け取る借入に使います。')}`,
+    isMoreBond(f)
+      ? h`${field('どれ', h`<span>${assetName(asset(f.assetId))}</span>`)}${moneyField(f, 'amount', '買った額')}${dateField(f)}${field('メモ', memoInput(f.memo || ''))}${note('同じ債券を買い足した記録です。預金・現金から移します。')}${toValues(f.assetId)}`
+      : h`${field('どの借金', h`<span>${assetName(asset(f.assetId))}</span>`)}${moneyField(f, 'amount', '追加で借りた額')}${dateField(f)}${note('同じ借金の残りと、預金・現金が増えます。奨学金のように、何回かに分けて受け取る借入に使います。')}`,
   repay(f) {
     if (!openItems('debt').length && !f.id)
       return none('登録した借金がありません。借りたときに「収入」の「借入」で記録すると、ここで返済を選べます。', 'borrow', '借入を入力');
@@ -312,7 +315,7 @@ const EDIT_TITLES = {
 const mvTitle = (f) => {
   if (swapOf(f) || (f.id && isOut(f))) return '記録を編集';
   if (!f.id) return { more: '追加の借入を記録', waive: '払わないことにする' }[f.mt] || '入力';
-  const names = { ...EDIT_TITLES, lend: formOf(f.form).name, back: formOf(f.form).backName };
+  const names = { ...EDIT_TITLES, ...(isMoreBond(f) && { more: formOf(asset(f.assetId).form).outName }), lend: formOf(f.form).name, back: formOf(f.form).backName };
   return `${f.opening ? '前からあるもの' : names[f.mt]}を編集`;
 };
 export const numText = (v) => (v === null || v === undefined ? '' : typeof v === 'number' ? v.toLocaleString('ja-JP') : String(v));

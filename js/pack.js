@@ -16,11 +16,11 @@ export function changeKind({ kind, data, deleted, base }, savedAt) {
 
 // ---------- MacとiPhoneの受け渡しファイル ----------
 const KINDS = ['tx', 'tag', 'account', 'category', 'budget', 'recurring', 'reminder', 'setting', 'income', 'source', 'asset', 'move'];
-// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=払い戻しあり。今の画面では「立替払い」。以前の done=済みも、同じ印として読む）。版7から毎月の入力のリマインド。版8から収入（income）と、資産・借金（asset）とその動き（move）。版9から、立替の払い戻しを収入ではなく動き（move の refund）にし、自分で足した収入の種類（source）を持つ。版10から「出入りだけ」の印（flow）。版11から、まだ払っていない支出（due）と、その支払い（move の pay・waive）。版12から、借金の借り足し（move の more）。版13から、収入のカテゴリも大・中・小のタグ（type が earn）。版14から、NISAの枠（acct の nisaG・nisaT）と、株数だけが増えた記録（move の shares）。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
+// 版2からタグの形、版3から3階層、版4から集計タグ、版5から個別の集計タグ、版6から払い戻しの印（refund: wait=払い戻しあり。今の画面では「立替払い」。以前の done=済みも、同じ印として読む）。版7から毎月の入力のリマインド。版8から収入（income）と、資産・借金（asset）とその動き（move）。版9から、立替の払い戻しを収入ではなく動き（move の refund）にし、自分で足した収入の種類（source）を持つ。版10から「出入りだけ」の印（flow）。版11から、まだ払っていない支出（due）と、その支払い（move の pay・waive）。版12から、借金の借り足し（move の more）。版13から、収入のカテゴリも大・中・小のタグ（type が earn）。版14から、NISAの枠（acct の nisaG・nisaT）と、株数だけが増えた記録（move の shares）。版15から、債券の買い足し（預けたお金に付く move の more）。更新前のアプリは新しい版を読み込まずに更新を案内するので、古い形に戻ることはない
 export const packRecords = (records, from, createdAt = Date.now()) =>
   JSON.stringify({
     app: 'kakeibo',
-    version: 14,
+    version: 15,
     from,
     createdAt,
     records: records.map(({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted })),
@@ -33,7 +33,7 @@ export function unpackRecords(text) {
     j = null;
   }
   if (j?.app !== 'kakeibo' || !Array.isArray(j.records)) throw new Error('家計簿の受け渡しファイルではありません');
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].includes(j.version))
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].includes(j.version))
     throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
   const ok = (r) =>
     r &&

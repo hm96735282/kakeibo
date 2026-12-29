@@ -2,7 +2,7 @@
 import * as L from './lib.js';
 import * as M from './money.js';
 import * as S from './store.js';
-import { asset, assetName, dropped, feeOf, isOut, originOf, payKey, payNames, paysOf, rate, swapPut, tagsOf } from './assets.js';
+import { asset, assetName, dropped, feeOf, isMoreBond, isOut, originOf, payKey, payNames, paysOf, rate, swapPut, tagsOf } from './assets.js';
 import { dueBase, payError, payPlan } from './dues.js';
 import { brokerOf } from './fields.js';
 import { today } from './lib.js';
@@ -58,7 +58,7 @@ function writer(f, id, from) {
 const keepOld = (d) => ({
   ...(d?.memo && { memo: d.memo }),
   ...(d?.was && { was: d.was }),
-  ...(['buy', 'sell'].includes(d?.type) && { ...(d.qty && { qty: d.qty }), ...(d.since && { since: d.since }) }),
+  ...(['buy', 'sell', 'more', 'deposit'].includes(d?.type) && { ...(d.qty && { qty: d.qty }), ...(d.since && { since: d.since }) }),
 });
 
 // 区分ごとの保存。c: 記録のID、金額、作った日時など。保存できないときは、理由を出して false を返す
@@ -303,7 +303,7 @@ async function savePay(f, { id, swap, createdAt, put }) {
 async function saveChange(f, { id, amount, createdAt, put }) {
   const a = asset(f.assetId);
   if (!a) return stop('対象を選んでください');
-  if (!okDate(f.date, (a.type === 'stock' && !a.opening) || (f.mt === 'more' && a.loan) ? null : a)) return false;
+  if (!okDate(f.date, (a.type === 'stock' && !a.opening) || (f.mt === 'more' && (a.loan || a.type === 'deposit')) ? null : a)) return false;
   if (f.mt === 'repay' && a.monthly && !f.id && !f.part) {
     const m = monthly(f);
     if (m && !m.auto)
@@ -321,6 +321,7 @@ async function saveChange(f, { id, amount, createdAt, put }) {
       createdAt,
       ...keepOld(was),
       ...(was?.rate !== undefined && { rate: was.rate }),
+      ...(isMoreBond(f) && was?.place && { place: was.place }),
     };
   if (f.mt === 'repay') {
     const own = f.id || !a.monthly || f.part;
@@ -328,7 +329,11 @@ async function saveChange(f, { id, amount, createdAt, put }) {
     if (own && num(f.left) !== null) data.left = num(f.left);
     if (f.auto) data.auto = true;
   }
-  if (f.mt === 'back' && f.part) data.part = true;
+  if (isMoreBond(f)) {
+    data.memo = (f.memo || '').trim();
+    if (!data.memo) delete data.memo;
+  }
+  if (f.mt === 'back' && f.part) Object.assign(data, was?.held ? { held: was.held, sold: was.sold } : { part: true });
   if (f.mt === 'sell') {
     if (f.tax && !okMoney(f.tax, '引かれた税金', true)) return false;
     data.tax = n0(f.tax);

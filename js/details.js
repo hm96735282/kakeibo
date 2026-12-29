@@ -2,7 +2,7 @@
 import * as L from './lib.js';
 import * as M from './money.js';
 import * as S from './store.js';
-import { acctLabel, asset, assetName, balances, duePays, itemOf, openItems, rate } from './assets.js';
+import { acctLabel, asset, assetName, balances, duePays, itemOf, lotsApart, lotsOf, openItems, rate } from './assets.js';
 import { byForm, dayName } from './balance.js';
 import { seenAssets } from './basis.js';
 import { h } from './html.js';
@@ -41,6 +41,13 @@ const MOVED = {
   sell: '株式売却',
   set: '実際の額に合わせた分',
 };
+// 債券の行。買った分ごとに並べるか、1つにまとめるか
+const lotRows = (a) => {
+  const l = lotsOf(a).filter((x) => x.date <= today());
+  if (lotsApart(a, today()))
+    return l.map((x) => ({ id: x.id, name: a.name, due: a.due, act: x === l.find((o) => o.id === a.id) ? 'asset-edit' : 'move-edit', text: `${ymd(x.date)}に購入`, left: x.amount }));
+  return [{ id: a.id, name: a.name, due: a.due, act: 'asset-edit', text: `${ymd((l[0] || a).date)}から${l.length > 1 ? `・${l.length}回の購入` : ''}`, left: itemOf(a.id).left }];
+};
 const DETAILS = {
   cash() {
     const st = S.start(),
@@ -51,7 +58,7 @@ const DETAILS = {
     for (const e of s.log)
       if (e.date >= first && e.cash) {
         const k =
-          e.kind === 'open' ? (e.r.type === 'deposit' ? formOf(e.r.form).out : e.r.type) : e.kind === 'back' ? formOf(e.form).back : e.kind;
+          e.kind === 'more' && e.form ? formOf(e.form).out : e.kind === 'open' ? (e.r.type === 'deposit' ? formOf(e.r.form).out : e.r.type) : e.kind === 'back' ? formOf(e.form).back : e.kind;
         by.set(k, (by.get(k) || 0) + e.cash);
       }
     return [
@@ -75,11 +82,11 @@ const DETAILS = {
       list = openItems('deposit').filter((a) => !a.hide && formOf(a.form) === k);
     return [
       k.name,
-      h`${bigNum('合計（残り）', byForm(balances(), k))}<div class="rows" style="margin-top:8px">${list.map((a) => h`<button class="row" data-a="asset-edit" data-id="${a.id}"><span class="mid"><span class="t">${a.name}</span><span class="s wrap">${ymd(a.date)}から${a.due ? `・戻る予定 ${ymd(a.due)}` : ''}</span></span><span class="amt num">${yen(itemOf(a.id).left)}</span></button>`)}</div>${folded(
+      h`${bigNum('合計（残り）', byForm(balances(), k))}<div class="rows" style="margin-top:8px">${list.flatMap(lotRows).map((a) => h`<button class="row" data-a="${a.act}" data-id="${a.id}"><span class="mid"><span class="t">${a.name}</span><span class="s wrap">${a.text}${a.due ? `・戻る予定 ${ymd(a.due)}` : ''}</span></span><span class="amt num">${yen(a.left)}</span></button>`)}</div>${list.some((a) => lotsApart(a, today())) ? note('同じ債券を違う単価で買った分は、最初の時価が入るまで、買った額で1回ずつ並べます。') : ''}${folded(
         '全部戻ったもの',
         seenAssets()
           .filter((a) => a.type === 'deposit' && formOf(a.form) === k && a.date <= today() && !(itemOf(a.id)?.left > 0))
-          .map((a) => doneRow(a, 'asset-edit', `${ymd(a.date)}に${yen(a.amount)}`)),
+          .map((a) => doneRow(a, 'asset-edit', `${ymd(lotsOf(a)[0].date)}に${yen(sum(lotsOf(a).map((x) => x.amount)))}`)),
       )}${note(k.old ? '前の版で「そのほか」を選んだ記録です。種類は、記録を開いて「区分」から選び直せます。' : `「入力」の区分「${k.outName}」と「${k.backName}」で記録します。`)}`,
     ];
   },

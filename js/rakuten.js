@@ -181,6 +181,9 @@ export function readReport(text, file) {
       amount = kindOnly ? 0 : type === 'buy' ? (minus ?? plus) : type === 'tax' ? (minus || 0) - (plus || 0) : (plus ?? minus);
     if (acct === 'ippan' && !isBond(prod)) return bad('一般口座の取引は使えません。NISAと特定口座だけを読みます', raw);
     if (!amount && !kindOnly) return bad('金額がないので、読めません', raw);
+    let qty = num(cell('qty'));
+    // 債券は千円単位。額面と代金はほぼ同じなので、単位が書かれていなくても分かる
+    if (isBond(prod) && !kindOnly && qty && amount / qty > 200) qty *= 1000;
     out.deals.push({
       line,
       type,
@@ -190,7 +193,7 @@ export function readReport(text, file) {
       trade: readDate(cell('trade')),
       name,
       acct,
-      qty: num(cell('qty')),
+      qty,
       amount,
       cur: mark || cur,
       raw,
@@ -325,7 +328,11 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
         only1 = d.type === 'in' || d.type === 'out',
         bond = d.bond || (bonds.has(k) && d.type !== 'tax'),
         x = { ...d, bond, acct: frame(r, d) || (d.type === 'tax' ? 'tokutei' : only(k)) },
-        c = [x.type, coarse(x.acct), x.date, only1 ? x.qty : x.amount, x.cur, nameKey(x.name)].join('-'),
+        cOf = (acct) => [x.type, acct, x.date, only1 ? x.qty : x.amount, x.cur, nameKey(x.name)].join('-'),
+        // 行に口座がなければ、一緒に読んだ月から分かる口座が変わりうる。前に別の口座の形で入れていれば、そのIDを使う
+        saved = (c) => [`rk-${c}-1`, `rk-bond-${c}-1`].some((id) => ctx.record(id)),
+        plainC = cOf(coarse(x.acct)),
+        c = frame(r, d) || saved(plainC) ? plainC : ['', 'tokutei', 'nisa', 'ippan'].map(cOf).find(saved) || plainC,
         n = (count.get(c) || 0) + 1;
       count.set(c, n);
       x.id = `rk-${c}-${n}`;
@@ -371,6 +378,20 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
       else left.set(key(d), (d.before = q - (d.qty || 0)));
     }
     r.left = left; // その月の、はじめの数
+    // 債券の一部だけの償還。基準日に残っている額面から、償還の前の額面を逆にたどる
+    if (r.listed) {
+      const face = new Map();
+      for (const x of r.bonds) near.add(face, canon(x.name), x.qty || 0);
+      for (const [k, l] of face) face.set(k, sum(l));
+      for (const d of deals
+        .filter((x) => x.bond && !x.moot && x.qty && (x.type === 'buy' || x.type === 'sell'))
+        .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : down(a) !== down(b) ? (down(a) ? -1 : 1) : b.line - a.line))) {
+        const k = canon(d.name),
+          q = face.get(k) || 0;
+        if (down(d)) face.set(k, (d.held = q + d.qty));
+        else face.set(k, q - d.qty);
+      }
+    }
     r.moved = deals.filter((d) => !d.moot);
     // 売却で引かれた税金は、同じ日の特定口座の売却に、金額の割合で分ける。売却のない日の徴収と還付は、実支出にする
     const taxes = deals.filter((d) => d.type === 'tax');
@@ -412,7 +433,14 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
             r,
             d.line,
             buy ? '債券購入' : '債券償還',
-            { ...base, name: names.get(canon(d.name)) || d.name, broker: true, bond: true },
+            {
+              ...base,
+              name: names.get(canon(d.name)) || d.name,
+              broker: true,
+              bond: true,
+              ...(buy && d.qty && { qty: d.qty }),
+              ...(!buy && d.held > d.qty && { held: d.held, sold: d.qty }),
+            },
             { ...o, id: d.id.replace('rk-', 'rk-bond-') },
           );
         continue;
@@ -655,14 +683,15 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
         done.add(fid);
         const buys = r.moved.filter((d) => d.bond && d.type === 'buy' && canon(d.name) === k),
           qty = (x.qty || 0) - sum(buys.map((d) => d.qty || 0)),
-          own = ctx.assets.filter((a) => a.type === 'deposit' && a.form === '債券' && a.id !== fid);
+          own = ctx.assets.filter((a) => a.type === 'deposit' && a.form === '債券'),
+          lots = own.filter((a) => nameKey(a.name) === k).flatMap((a) => [a, ...ctx.moves.filter((m) => m.type === 'more' && m.assetId === a.id)]);
         if (was && was.date <= month) continue;
         if (was && !(qty > 0)) drops.add(fid);
-        if (!(qty > 0) || own.some((a) => !a.id.startsWith('rk-') || nameKey(a.name) === k)) continue;
+        if (!(qty > 0) || own.some((a) => !a.id.startsWith('rk-')) || lots.some((a) => a.id !== fid && a.date < month)) continue;
         const c = r.costs.find((y) => canon(y.name) === k),
           rate = x.cur === 'JPY' ? 1 : r.rates[x.cur] || 0,
           cost = Math.round(c ? (c.cost / c.qty) * qty : (((x.value || 0) * rate) / x.qty) * qty);
-        if (cost > 0) add(r, '債券購入', fid, x.name, month, qty, cost, !!c, { broker: true, bond: true }, next);
+        if (cost > 0) add(r, '債券購入', fid, x.name, month, qty, cost, !!c, { broker: true, bond: true, qty }, next);
       }
     }
     const odd = out.filter((x) => x.gap);
@@ -724,10 +753,10 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
 
 // 報告書の行の扱いを決める。枠を分けずに入れていた銘柄が空になれば、その銘柄も消す
 export function planReports(m, ctx, picks) {
-  const p = plan(m.rows, { ...ctx, assets: ctx.assets.filter((x) => !m.drops.has(x.id)), moves: ctx.moves.filter((x) => !m.drops.has(x.id)) }, picks);
+  const p = plan(m.rows, { ...ctx, assets: ctx.assets.filter((x) => !m.drops.has(x.id)), moves: ctx.moves.filter((x) => !m.drops.has(x.id)), dropped: ctx.assets.filter((x) => m.drops.has(x.id)) }, picks);
+  p.notes = p.folded.map((x) => `前に別々に入れた「${x.name}」の購入${x.n}件を、1つの銘柄にまとめます。金額と日付は変わりません`);
   if (!p.list.length || !(m.olds.size || m.drops.size)) return p;
   const gone = new Set(m.drops);
-  p.notes = [];
   for (const [id, { why }] of m.olds) {
     const rest = p.after.moves.filter((x) => x.assetId === id);
     if (!rest.some((x) => x.type !== 'value')) for (const x of [id, ...rest.map((v) => v.id)]) gone.add(x);
