@@ -33,6 +33,8 @@ const stockName = (v) =>
     .replace(/ ?\([0-9A-Z.]{1,6}\)$/, '')
     .replace(/ ?(再投資|受取)コース$/, '')
     .trim();
+// 国内株の証券コード。残高と評価損益の表にだけある。社名が変わっても同じなので、名前より先に使う
+const codeIn = (v) => /\((\d[0-9A-Z]{3})\)$/.exec(flat(v))?.[1] || '';
 const account = (v) => {
   const t = tight(v);
   if (/特定/.test(t)) return 'tokutei';
@@ -54,7 +56,7 @@ const money = (v) => (/円|JPY/.test(flat(v)) ? 'JPY' : /[A-Z]{3}/.exec(flat(v).
 
 const TABLES = {
   holdings: { cls: /^商品/, acct: /^口座/, name: /^銘柄/, qty: /^数量/, per: /^口\/額面/, unit: /^評価単価/, value: /^評価金額/, note: /^備考/ },
-  cost: { cls: /^商品/, name: /^銘柄名/, qty: /^数量/, avg: /^平均取得単価/ },
+  cost: { cls: /^商品/, name: /^銘柄名/, code: /^(銘柄)?コード/, qty: /^数量/, avg: /^平均取得単価/ },
   ledger: { date: /^受渡/, trade: /^約定/, cur: /^通貨名/, deal: /^取引/, prod: /^商品/, name: /銘柄/, qty: /^数量/, out: /減少/, in: /増加/ },
 };
 const MUST = { holdings: ['cls', 'acct', 'name', 'value'], cost: ['name', 'qty', 'avg'], ledger: ['date', 'deal', 'name', 'out', 'in'] };
@@ -141,7 +143,7 @@ export function readReport(text, file) {
         cur = money(row[t.at.unit + 1]) || cur;
         info = '評価金額が空なので、数量×評価単価で計算';
       }
-      (bond ? out.bonds : out.holdings).push({ line, name, acct, qty, value, cur, info });
+      (bond ? out.bonds : out.holdings).push({ line, name, code: codeIn(cell('name')), acct, qty, value, cur, info });
       return;
     }
     if (t.table === 'cost') {
@@ -224,7 +226,7 @@ export const SHARE_KINDS = {
 };
 // reports: readReport の結果。ctx: plan と同じもの。links: 銘柄（口座と名前）→ 結び付ける資産のID（本人が選んだもの。空なら新しい銘柄）
 // shares: 株数だけが増えた取引のID → { as: SHARE_KINDS のどれか, date: 買った日, cost: 買った額 }（本人が選んだもの）
-// 返すもの: rows（plan に渡す行）、groups（銘柄ごとの結び付け先）、shares（株数だけが増えた取引）、notes（知らせること）、reports（基準日ごとに1つにまとめたもの）、drops（枠を分けたので消す、前の時価のID）、olds（枠を分けずに入れていた銘柄のID）
+// 返すもの: rows（plan に渡す行）、groups（銘柄ごとの結び付け先）、shares（株数だけが増えた取引）、notes（知らせること）、reports（基準日ごとに1つにまとめたもの）、drops（枠を分けたので消す、前の時価のID）、olds（ほかの銘柄に移す、前に取り込んだ銘柄のID → 理由）
 export function statementRows(input, ctx, links = new Map(), shares = new Map()) {
   const notes = [],
     byBase = new Map(),
@@ -237,19 +239,30 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
   const reports = [...byBase.values()];
 
   // 1. 銘柄をまとめる。取引明細では名前が途中で切れていることがあるので、前の部分が合う銘柄が1つだけなら同じとみなす
-  const held = new Map(order.flatMap((r) => [...r.holdings, ...r.bonds].map((x) => [nameKey(x.name), x.name])));
+  // 社名が変わった銘柄は、残高の証券コードで同じとみなす。コードは「#9999」の形で資産の aka に覚え、次に読むときも使う
+  const stocks = ctx.assets.filter((a) => a.type === 'stock'),
+    held = new Map(), // 名前 → まとめたあとの印（コードか名前）
+    codes = new Map(),
+    code = (n, c) => codes.set(n, codes.has(n) && codes.get(n) !== c ? '' : c);
+  for (const a of stocks) {
+    const c = (a.aka || []).filter((n) => n.startsWith('#'));
+    if (c.length === 1) for (const n of a.aka) if (n !== c[0]) code(n, c[0]);
+  }
+  for (const r of order) for (const x of r.holdings) if (x.code) code(nameKey(x.name), `#${x.code}`);
+  for (const n of [...codes.keys(), ...order.flatMap((r) => [...r.holdings, ...r.bonds].map((x) => nameKey(x.name)))]) held.set(n, codes.get(n) || n);
   const canon = (name) => {
     const k = nameKey(name);
-    if (held.has(k)) return k;
-    const l = [...held.keys()].filter((x) => Math.min(x.length, k.length) >= 4 && (x.startsWith(k) || k.startsWith(x)));
-    return l.length === 1 ? l[0] : k;
+    if (held.has(k)) return held.get(k);
+    const l = new Set([...held].filter(([x]) => Math.min(x.length, k.length) >= 4 && (x.startsWith(k) || k.startsWith(x))).map(([, v]) => v));
+    return l.size === 1 ? [...l][0] : k;
   };
-  const bonds = new Set(order.flatMap((r) => r.bonds.map((x) => nameKey(x.name)))),
-    stocks = ctx.assets.filter((a) => a.type === 'stock'),
+  // 表示する名前。いちばん新しい報告書のもの
+  const names = new Map(order.flatMap((r) => [...r.holdings, ...r.bonds].map((x) => [canon(x.name), x.name])));
+  const bonds = new Set(order.flatMap((r) => r.bonds.map((x) => canon(x.name)))),
     accts = new Map(),
     seen = (k, acct) => acct && accts.set(k, (accts.get(k) || new Set()).add(coarse(acct)));
   for (const r of order) for (const x of [...r.holdings, ...r.deals]) seen(canon(x.name), x.acct);
-  for (const a of stocks) for (const n of [a.name, ...(a.aka || [])]) seen(canon(n), a.acct);
+  for (const a of stocks) for (const n of [a.name, ...(a.aka || []).filter((n) => !n.startsWith('#'))]) seen(canon(n), a.acct);
   const only = (k) => (accts.get(k)?.size === 1 ? [...accts.get(k)][0] : '');
   // 2024年からの取引で、枠が書かれていないとき（非課税預入など）は、その月の残高から枠が1つに決まれば、それにする
   const frame = (r, d) => {
@@ -261,7 +274,7 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
     group = (name, acct) => {
       const k = canon(name),
         key = `${acct}|${k}`;
-      if (!groups.has(key)) groups.set(key, { key, acct, name: held.get(k) || name, raws: new Set(), buys: [] });
+      if (!groups.has(key)) groups.set(key, { key, acct, name: names.get(k) || name, raws: new Set(k.startsWith('#') ? [k] : []), buys: [] });
       groups.get(key).raws.add(nameKey(name));
       return groups.get(key);
     };
@@ -371,7 +384,7 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
             r,
             d.line,
             buy ? '債券購入' : '債券償還',
-            { ...base, name: held.get(canon(d.name)) || d.name, broker: true, bond: true },
+            { ...base, name: names.get(canon(d.name)) || d.name, broker: true, bond: true },
             { ...o, id: d.id.replace('rk-', 'rk-bond-') },
           );
         continue;
@@ -400,7 +413,7 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
             ...base,
             amount: g ? g.gross : d.amount,
             net: d.amount,
-            name: held.get(canon(d.name)) || d.name,
+            name: names.get(canon(d.name)) || d.name,
             leaf: 'n02-2',
             broker: true,
             taxes: g
@@ -482,23 +495,22 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
 
   // 3. 銘柄を、今ある資産に結び付ける。選んだもの、前に結び付けたもの、同じ名前、同じ額の購入があるもの、の順に探す
   const buys = new Map(),
-    olds = new Set();
+    olds = new Map();
   for (const m of ctx.moves) if (m.type === 'buy' && !m.id.startsWith('rk-')) near.add(buys, m.assetId, m);
   // 手で入れた記録のある「NISA」は枠を分けずに使っているものなので、枠のある取引もそこに付ける。前の版で取り込んだだけのものは、枠ごとに分け直す
-  const loose = (a) =>
-    a.acct === 'nisa' &&
-    (!!a.opening ||
+  const byHand = (a) =>
+      !!a.opening ||
       !a.id.startsWith('rk-') ||
-      ctx.moves.some((m) => m.assetId === a.id && ['buy', 'sell'].includes(m.type) && !m.id.startsWith('rk-')));
+      ctx.moves.some((m) => m.assetId === a.id && ['buy', 'sell'].includes(m.type) && !m.id.startsWith('rk-')),
+    loose = (a) => a.acct === 'nisa' && byHand(a);
   for (const g of groups.values()) {
     const split = g.acct !== 'nisa' && isNisa(g.acct),
       same = stocks.filter((a) => a.acct === g.acct || (split && loose(a))).sort((a, b) => (b.acct === g.acct) - (a.acct === g.acct)),
-      own = `rk-stock-${g.acct}-${[...g.raws].sort()[0]}`,
+      own = `rk-stock-${g.acct}-${[...g.raws].filter((n) => !n.startsWith('#')).sort()[0]}`,
       find = (fn) => same.find(fn)?.id,
       pick = links.get(g.key),
       mine = (a) => (a.aka || []).some((n) => g.raws.has(n)) || nameKey(a.name) === nameKey(g.name) || g.raws.has(nameKey(a.name));
     g.list = same;
-    if (split) for (const a of stocks) if (a.acct === 'nisa' && !loose(a) && mine(a)) olds.add(a.id);
     const score = same
       .map((a) => ({
         id: a.id,
@@ -506,11 +518,17 @@ export function statementRows(input, ctx, links = new Map(), shares = new Map())
       }))
       .filter((x) => x.n)
       .sort((a, b) => b.n - a.n);
+    // 手で入れた記録のある銘柄を先にする
+    same.sort((a, b) => (b.acct === g.acct) - (a.acct === g.acct) || byHand(b) - byHand(a));
     const known = find((a) => (a.aka || []).some((n) => g.raws.has(n))) || find(mine);
     g.guess = !known && !!score.length && score[0].n !== score[1]?.n;
     g.asset = pick === '' ? own : (pick && find((a) => a.id === pick)) || known || (g.guess ? score[0].id : own);
     g.fresh = !same.some((a) => a.id === g.asset);
     g.known = !!known && !pick;
+    // 取り込んだだけの記録で、枠を分けていないものと、社名が変わって別の銘柄になっていたものは、g.asset に移す
+    for (const a of stocks)
+      if (a.id !== g.asset && !byHand(a) && mine(a) && (a.acct === g.acct || (split && a.acct === 'nisa')))
+        olds.set(a.id, a.acct === g.acct ? 'name' : 'frame');
     g.to = same.find((a) => a.id === g.asset)?.acct || g.acct;
   }
   // 名前だけ違う銘柄が、同じ新しい資産にならないように、IDは銘柄ごとに決まる
@@ -578,12 +596,14 @@ export function planReports(m, ctx, picks) {
   if (!p.list.length || !m.olds.size) return p;
   const gone = new Set(m.drops);
   p.notes = [];
-  for (const id of m.olds) {
+  for (const [id, why] of m.olds) {
     const rest = p.after.moves.filter((x) => x.assetId === id);
     if (!rest.some((x) => x.type !== 'value')) for (const x of [id, ...rest.map((v) => v.id)]) gone.add(x);
-    else if (rest.some((x) => x.type === 'buy' && x.date >= '2024'))
+    else if (why === 'name' || rest.some((x) => x.type === 'buy' && x.date >= '2024'))
       p.notes.push(
-        `前に「NISA」としてまとめて入れた「${ctx.record(id).data.name}」に、枠を分けていない購入が残ります。前に読み込んだ報告書も、すべて一緒に選んでください`,
+        why === 'name'
+          ? `社名が変わった「${ctx.record(id).data.name}」に、別の銘柄として入れた購入が残ります。前に読み込んだ報告書も、すべて一緒に選んでください`
+          : `前に「NISA」としてまとめて入れた「${ctx.record(id).data.name}」に、枠を分けていない購入が残ります。前に読み込んだ報告書も、すべて一緒に選んでください`,
       );
   }
   for (const id of gone) {
