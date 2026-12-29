@@ -28,7 +28,7 @@ import { amountBox, brokerPick, catPicker, dateInput, entered, goods, inputDate,
 import { h } from './html.js';
 import { formSide, kindSeg, splitOf, splitPick } from './kinds.js';
 import { FAR, signed, sum, today, yen } from './lib.js';
-import { ACCT, FORMS, MOVE_OF, formOf, splitName } from './names.js';
+import { ACCT, FORMS, MOVE_OF, formOf, isNisa, splitName } from './names.js';
 import { actions, sheets, submits } from './registry.js';
 import { entries, entryRow, loanName } from './rows.js';
 import { sameStock, saveMv, stop } from './savemoves.js';
@@ -182,6 +182,12 @@ const past = (f) => {
     ? h`<h2 style="margin:18px 0 6px">これまでの記録</h2><div class="rows">${list.map((e) => entryRow(e, true))}</div>`
     : '';
 };
+// 株式の口座。税金の見込みに使うので、必ず選ぶ
+const acctPick = (f) =>
+  field(
+    '口座',
+    h`<select data-f="acct" data-redraw>${f.acct ? '' : option('', '選んでください（必須）', '')}${Object.entries(ACCT).map(([k, l]) => option(k, k === 'nisa' ? `${l}（2023年まで・枠の区別なし）` : l, f.acct))}</select>`,
+  );
 const borrowForm = (f) =>
   f.to
     ? h`${debtPick(f)}${note('同じ借金の残りと、預金・現金が増えます。奨学金のように、何回かに分けて受け取る借入に使います。')}`
@@ -282,14 +288,14 @@ const MOVES = {
                   .map((a) => a.name),
               ),
             ].map((v) => h`<option value="${v}">`)}</datalist>`,
-          )}<p class="sub" style="margin-top:12px">口座の種類（必須。税金の見込みに使います）</p>${choice(f, 'acct', Object.entries(ACCT))}`
-    }${shared(f)}${f.opening ? moneyField(f, 'price', '昨年末の時価', '任意。今年買ったものや、分からないときは空のまま') : ''}${liveBox(f)}${f.opening ? '' : note('金額は、手数料も含めて払った額です。')}${note(f.opening ? '時価を入れるまでは、この額を資産に載せます。登録しても、預金・現金と収支は変わりません。' : '同じ銘柄と口座をすでに持っていれば、買い足しになります。収入にも支出にも入りません。')}${f.acct === 'tokutei' ? note(`時価から、利益の${rate()}%を見込みの税金として引きます。`) : f.acct === 'nisa' ? note('NISAは利益に税金がかからないので、見込みの税金は引きません。') : ''}${f.opening ? h`${toValues(f.id)}${past(f)}` : ''}`,
+          )}${acctPick(f)}`
+    }${shared(f)}${f.opening ? moneyField(f, 'price', '昨年末の時価', '任意。今年買ったものや、分からないときは空のまま') : ''}${liveBox(f)}${f.opening ? '' : note('金額は、手数料も含めて払った額です。')}${note(f.opening ? '時価を入れるまでは、この額を資産に載せます。登録しても、預金・現金と収支は変わりません。' : '同じ銘柄と口座をすでに持っていれば、買い足しになります。収入にも支出にも入りません。')}${f.acct === 'tokutei' ? note(`時価から、利益の${rate()}%を見込みの税金として引きます。`) : isNisa(f.acct) ? note('NISAは利益に税金がかからないので、見込みの税金は引きません。') : ''}${f.opening ? h`${toValues(f.id)}${past(f)}` : ''}`,
   sell: (f) =>
     openItems('stock').length || f.id
       ? h`${which(f, openItems('stock'), '銘柄')}${choice(f, 'part', [
           ['', '全部'],
           ['some', '一部だけ'],
-        ])}${textLine('帳簿の額', yen(before(f)?.book || 0), '前の年末に資産へ載せた額か、買った額', 'flat')}${f.part ? h`${moneyField(f, 'held', '持っていた数')}${moneyField(f, 'sold', '売った数')}` : ''}${moneyField(f, 'tax', '引かれた税金', asset(f.assetId)?.acct === 'nisa' ? 'NISAは0円' : '税率から自動で計算。実際の額に直せます')}${liveBox(f)}${note(`金額は、手数料を引いた額です。差額だけを、売った日の利益か損失に入れます。${f.part ? '帳簿の額と買った額は、売った数の割合で分けます。' : ''}`)}`
+        ])}${textLine('帳簿の額', yen(before(f)?.book || 0), '前の年末に資産へ載せた額か、買った額', 'flat')}${f.part ? h`${moneyField(f, 'held', '持っていた数')}${moneyField(f, 'sold', '売った数')}` : ''}${moneyField(f, 'tax', '引かれた税金', isNisa(asset(f.assetId)?.acct) ? 'NISAは0円' : '税率から自動で計算。実際の額に直せます')}${liveBox(f)}${note(`金額は、手数料を引いた額です。差額だけを、売った日の利益か損失に入れます。${f.part ? '帳簿の額と買った額は、売った数の割合で分けます。' : ''}`)}`
       : none('持っている株式や投資信託がありません。', 'buy', '株式購入を入力'),
 };
 const EDIT_TITLES = {
@@ -433,7 +439,7 @@ Object.assign(sheets, {
   stockname: (f) =>
     shell(
       '銘柄を編集',
-      h`${field('銘柄', h`<input data-f="name" value="${f.name}" autocomplete="off">`)}<p class="sub" style="margin-top:12px">口座の種類</p>${choice(f, 'acct', Object.entries(ACCT))}${toValues(f.id)}${past(f)}`,
+      h`${field('銘柄', h`<input data-f="name" value="${f.name}" autocomplete="off">`)}${acctPick(f)}${toValues(f.id)}${past(f)}`,
       foot(f),
       '',
     ),
@@ -531,6 +537,16 @@ Object.assign(actions, {
         '実際の額に合わせた記録',
         `${ymd(m.date)}に、預金・現金を${yen(m.amount)}に合わせました。取り消すと、合わせる前の計算に戻ります。`,
         '取り消す',
+        async () => {
+          await S.remove([m.id]);
+          render(true);
+        },
+      );
+    if (m.type === 'shares')
+      return confirmSheet(
+        m.why === 'split' ? '株式分割' : '移管',
+        `${ymd(m.date)}に、「${assetName(asset(m.assetId))}」の株数が${m.qty.toLocaleString()}増えた記録です。買った額と預金・現金は変わりません。`,
+        '削除',
         async () => {
           await S.remove([m.id]);
           render(true);

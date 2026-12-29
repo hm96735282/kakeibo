@@ -4,11 +4,12 @@
 //   income: { type, amount, memo, stockId }        収入。配当や給与の税金は、別の支出の記録（incomeId あり）として持つ
 //   asset:  借金   { type: 'debt', name, lender, amount: これから払う合計, monthly, day, payFrom, opening }
 //           預けた { type: 'deposit', form, name, amount, due, opening }
-//           株式   { type: 'stock', name, acct: 'nisa' | 'tokutei', opening: { cost, book } | なし }
+//           株式   { type: 'stock', name, acct: 'nisa' | 'nisaG' | 'nisaT' | 'tokutei', opening: { cost, book } | なし }
 //   move:   同じ借金に借り足した { type: 'more', assetId, amount }
 //           返した { type: 'repay', assetId, amount, left: 返したあとの残り（指定したときだけ） }
 //           戻った { type: 'back', assetId, amount, part }     買った { type: 'buy', assetId, amount }
 //           売った { type: 'sell', assetId, amount, tax, held, sold }（held と sold は一部だけのとき）
+//           株数だけが増えた { type: 'shares', assetId, amount: 0, qty, why: 'split' 株式分割 | 'moved' 移管 }  額は動かない
 //           時価   { type: 'value', assetId, amount, rate }（預けたお金や債券では、年末の額。rate なし）    合わせた { type: 'set', amount: 実際の額 }（以前の画面で入れたものだけ。口座の残高は入力しない）
 // start: { date, at, cash }  使い始めた日と、そのときの「預金・現金」
 // 立替払い（refund の付いた支出）は、行われなかったものとして数えない。戻った分は記録しない。
@@ -38,7 +39,7 @@ export function spread(rows, paid, fee = null) {
 export const RATE = 20.315; // 上場株式などの利益と配当にかかる税率（%）。所得税など15.315%と住民税5%
 const floor = (n) => Math.floor(n + 1e-6);
 // 年末の時価から引く、見込みの税金。もうけがないときと、NISAは0
-export const taxOn = (acct, gain, rate = RATE) => (acct === 'nisa' ? 0 : floor((Math.max(0, gain) * rate) / 100));
+export const taxOn = (acct, gain, rate = RATE) => (/^nisa/.test(acct || '') ? 0 : floor((Math.max(0, gain) * rate) / 100));
 
 // 日付の順。同じ日は、記録を作った順
 const byTime = (a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.at || 0) - (b.at || 0));

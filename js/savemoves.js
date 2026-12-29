@@ -54,7 +54,12 @@ function writer(f, id, from) {
     f.undo = await swapPut([...list, ...from.gone.filter((g) => !ids.has(g)).map(dropped)]);
   };
 }
-const keepOld = (d) => ({ ...(d?.memo && { memo: d.memo }), ...(d?.was && { was: d.was }) });
+// qty と since は、楽天証券の報告書から入れた売買の株数と、移管で入った日
+const keepOld = (d) => ({
+  ...(d?.memo && { memo: d.memo }),
+  ...(d?.was && { was: d.was }),
+  ...(['buy', 'sell'].includes(d?.type) && { ...(d.qty && { qty: d.qty }), ...(d.since && { since: d.since }) }),
+});
 
 // 区分ごとの保存。c: 記録のID、金額、作った日時など。保存できないときは、理由を出して false を返す
 const SAVES = {
@@ -167,7 +172,7 @@ const SAVES = {
     }
     const name = (f.name || '').trim();
     if (!name) return stop('銘柄を入力してください');
-    if (!f.acct) return stop('NISAか特定口座かを選んでください');
+    if (!f.acct) return stop('口座を選んでください');
     if (!f.opening && !okDate(f.date)) return false;
     const twin = sameStock(f, name),
       stock = { type: 'stock', name, acct: f.acct, date: f.date, createdAt: c.createdAt };

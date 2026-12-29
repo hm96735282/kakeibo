@@ -5,8 +5,8 @@ import { claudeMemo } from './csvmemo.js';
 import { h, raw } from './html.js';
 import { today, yen } from './lib.js';
 import { RATE } from './money.js';
-import { ACCT } from './names.js';
-import { compareHeld, isRakuten, readReport, statementRows } from './rakuten.js';
+import { ACCT, acctName } from './names.js';
+import { SHARE_KINDS, compareHeld, isRakuten, planReports, readReport, statementRows } from './rakuten.js';
 import { actions, changed, typed, views } from './registry.js';
 import { render } from './screen.js';
 import { earnMaker } from './tagedit.js';
@@ -28,6 +28,8 @@ const CHANGED = {
   amount: '金額',
   tax: '税金',
   part: '全部か一部か',
+  qty: '株数',
+  why: '株式分割か移管か',
   loan: 'カテゴリ',
 };
 const st = () =>
@@ -43,6 +45,7 @@ const st = () =>
     error: '',
     reports: null,
     links: new Map(),
+    shares: new Map(),
   });
 const stored = (list) => list.map((t) => ({ id: t.id, ...S.record(t.id).data }));
 const ctx = () => ({
@@ -63,7 +66,8 @@ const ctx = () => ({
   earnMaker: earnMaker,
 });
 // 楽天証券の報告書は、銘柄の結び付けを変えるたびに行を作り直す
-const made = (u) => (u.reports ? statementRows(u.reports, ctx(), u.links) : { rows: u.rows });
+const made = (u) => (u.reports ? statementRows(u.reports, ctx(), u.links, u.shares) : { rows: u.rows });
+const decide = (u, m) => (u.reports ? planReports(m, ctx(), u.picks) : plan(m.rows, ctx(), u.picks));
 const md = (d) => d.replace(/-/g, '/');
 // カテゴリを「大 > 中 > 小」の形で並べる。いちばん下の段だけ
 const paths = (cats) =>
@@ -79,7 +83,7 @@ const csvLine = (it, more = '') => {
     md(v.date),
     it.kind,
     v.who !== title && v.who,
-    ACCT[v.acct],
+    acctName(v.acct, v.date),
     v.cat?.join(' › ') ||
       (v.leaf &&
         ctx()
@@ -91,7 +95,7 @@ const csvLine = (it, more = '') => {
     .filter(Boolean)
     .join(
       '・',
-    )}</span>${more}${it.extra ? h`<span class="s wrap late">この区分で使わない列（${it.extra.join('、')}）は読みません</span>` : ''}</span><span class="amt num">${yen(v.amount)}</span>`;
+    )}</span>${more}${it.extra ? h`<span class="s wrap late">この区分で使わない列（${it.extra.join('、')}）は読みません</span>` : ''}</span><span class="amt num">${v.why ? `+${v.qty.toLocaleString()}株` : yen(v.amount)}</span>`;
 };
 const tick = (it, more) =>
   h`<label class="row"><input type="checkbox" data-i="csv-on" data-line="${it.line}" ${it.on && 'checked'}>${csvLine(it, more)}</label>`;
@@ -132,6 +136,16 @@ const guide = () =>
       b = use(k, false);
     return h`<div class="row"><span class="mid"><span class="t wrap">${k}</span><span class="s wrap cols">${a && h`<b>${a}</b>`}${b ? `${a ? '　' : ''}${b}` : ''}</span>${note ? h`<span class="s wrap">${note}</span>` : ''}</span></div>`;
   })}</div></section>`;
+// お金が動かず、株数だけが増えた取引。株式分割か移管かを選ぶ
+const sharesCard = (list) =>
+  h`<section class="card"><h2>株数だけが増えた取引</h2><p class="sub" style="margin:6px 0 12px">報告書に金額がなく、株数だけが増えたものです。株式分割は、買った額を変えずに株数だけを足します。他社からの移管で、買った記録が家計簿になければ、前の証券会社で買った日と額を入れてください。何回かに分けて買っていれば、先に「入力」の「株式購入」で1回ずつ記録し、「買った記録は家計簿にある」を選びます。</p>${list.map(
+    (s) =>
+      h`<div class="val"><p class="vh"><b>${s.name}</b><small>${md(s.day)}・${acctName(s.acct, s.day)}・${s.deal}・+${s.qty.toLocaleString()}株${s.before > 0 ? `（${s.before.toLocaleString()}株から）` : ''}</small></p><label class="field"><span>種類</span><select data-i="csv-share" data-k="as" data-id="${s.id}">${s.as ? '' : option('', '選んでください', '')}${Object.entries(SHARE_KINDS).map(([k, l]) => option(k, l, s.as))}</select></label>${
+        s.as === 'bought'
+          ? h`<label class="field"><span>買った日</span><input type="date" data-i="csv-share" data-k="date" data-id="${s.id}" value="${s.date}" max="${s.day}"></label><label class="field money"><span>買った額</span><input data-i="csv-share" data-k="cost" data-id="${s.id}" value="${typeof s.cost === 'number' ? s.cost.toLocaleString('ja-JP') : s.cost}" inputmode="numeric" autocomplete="off"></label>${s.hint ? h`<p class="sub">はじめの額は、報告書の平均取得単価×株数です。</p>` : ''}`
+          : ''
+      }</div>`,
+  )}</section>`;
 // 報告書を読んだときだけ出す、ファイルの一覧、知らせること、銘柄の結び付け
 function reportCards(u, m, p) {
   const files = [...u.reports]
@@ -140,7 +154,7 @@ function reportCards(u, m, p) {
         (r) =>
           h`<div class="row"><span class="mid"><span class="t wrap">${md(r.base)}</span><span class="s wrap">${r.file}</span></span><span class="s num">銘柄 ${r.holdings.length}・取引 ${r.deals.length}</span></div>`,
       ),
-    notes = [...m.notes, ...compareHeld(m, p.after)],
+    notes = [...m.notes, ...(p.notes || []), ...compareHeld(m, p.after)],
     links = m.groups.filter((g) => !g.known && g.list.length),
     others = [...new Set(u.reports.flatMap((r) => r.others))],
     count = (k) => u.reports.reduce((n, r) => n + r[k], 0),
@@ -153,17 +167,17 @@ function reportCards(u, m, p) {
             h`<label class="field"><span>${g.name}（${ACCT[g.acct]}）</span><select data-i="csv-link" data-key="${g.key}">${option('', '新しい銘柄として入れる', g.fresh ? '' : g.asset)}${g.list.map((a) => option(a.id, a.name, g.fresh ? '' : g.asset))}</select></label>`,
         )}</section>`
       : ''
-  }<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${files.length <= 3 && 'open'}><summary>読んだファイル（${files.length}件）</summary><div class="rows">${files}</div></details>${cash ? h`<p class="sub" style="margin-top:8px">入金・出金・振替など、口座の残高だけが動く${cash.toLocaleString()}件は使いません。</p>` : ''}${later ? h`<p class="sub" style="margin-top:8px">受渡日が基準日よりあとの${later.toLocaleString()}件は、次の月の報告書から入れます。</p>` : ''}${others.length ? h`<p class="sub" style="margin-top:8px;overflow-wrap:anywhere">使わない表: ${others.join('、')}</p>` : ''}</section>`;
+  }${m.shares.length ? sharesCard(m.shares) : ''}<section class="card"><details class="bulk" style="margin:0;padding:0;border:0" ${files.length <= 3 && 'open'}><summary>読んだファイル（${files.length}件）</summary><div class="rows">${files}</div></details>${cash ? h`<p class="sub" style="margin-top:8px">入金・出金・振替など、口座の残高だけが動く${cash.toLocaleString()}件は使いません。</p>` : ''}${later ? h`<p class="sub" style="margin-top:8px">受渡日が基準日よりあとの${later.toLocaleString()}件は、次の月の報告書から入れます。</p>` : ''}${others.length ? h`<p class="sub" style="margin-top:8px;overflow-wrap:anywhere">使わない表: ${others.join('、')}</p>` : ''}</section>`;
 }
 function start(u) {
   return h`${u.error ? h`<section class="card" role="alert"><h2>読み込めませんでした</h2><p class="late" style="margin:6px 0 0;overflow-wrap:anywhere">${u.error}</p></section>` : ''}<section class="card"><h2>1. ひな形を埋める</h2><p class="sub" style="margin:6px 0 12px">収入も支出も資産も、1件を1行に書きます。列はどの区分でも同じです。NumbersやExcelで埋めて、CSVで書き出します。説明と例の行は、残したままでも読み込みません。</p><div class="btns"><button class="btn pri" data-a="csv-template">ひな形を書き出す</button><button class="btn" data-a="csv-list">今ある資産・借金・未払いを書き出す</button></div></section>
-      <section class="card"><h2>楽天証券の取引残高報告書</h2><p class="sub" style="margin:6px 0 12px">CSVをそのまま読み込めます。何か月分でも、まとめて選べます。売買と配当・分配金、基準日の時価が入ります。もう記録があるものは、選ぶまで入りません。ファイル名の日付を基準日にするので、名前は変えないでください。</p>${file('報告書を選ぶ', 'pri')}</section>
+      <section class="card"><h2>楽天証券の取引残高報告書</h2><p class="sub" style="margin:6px 0 12px">CSVをそのまま読み込めます。何か月分でも、まとめて選べます。売買と配当・分配金、基準日の時価が入ります。新規公開（IPO）の応募、債券、株式分割、他社からの移管にも対応しています。NISAは枠ごとに分けます。もう記録があるものは、選ぶまで入りません。ファイル名の日付を基準日にするので、名前は変えないでください。</p>${file('報告書を選ぶ', 'pri')}</section>
       <section class="card"><h2>Claudeに書類から作ってもらう</h2><p class="sub" style="margin:6px 0 12px">給与明細や、証券会社・年金などの書類と、この説明をClaudeに渡すと、同じ形のCSVにしてもらえます。説明には、カテゴリの名前が入ります。記録や金額は入りません。</p><div class="btns"><button class="btn pri" data-a="csv-memo-copy">説明をコピー</button><button class="btn" data-a="csv-memo">説明を書き出す</button></div>${u.memo ? h`<textarea class="td-in" rows="8" readonly aria-label="Claudeに渡す説明" style="margin-top:12px">${memo()}</textarea>` : ''}</section>
       <section class="card"><h2>2. CSVを読み込む</h2><p class="sub" style="margin:6px 0 12px">読み込んだ内容を確かめてから保存します。同じCSVを読み直しても、二重にはなりません。読み込んだCSVは、どこにも送りません。</p>${file('ファイルを選ぶ', 'pri')}<details class="bulk" ${u.paste && 'open'}><summary>文字を貼り付けて読み込む</summary><textarea class="td-in" data-i="csv-paste" rows="6" placeholder="${COLS.join(',')}" aria-label="CSVの文字" style="margin-top:10px">${u.paste}</textarea><button class="btn" data-a="csv-read" style="margin-top:10px">内容を確かめる</button></details></section>${guide()}`;
 }
 function check(u) {
   const m = made(u),
-    p = plan(m.rows, ctx(), u.picks),
+    p = decide(u, m),
     of = (s) => p.items.filter((it) => it.st === s),
     news = of('new'),
     edits = of('change'),
@@ -280,7 +294,7 @@ Object.assign(actions, {
     if (busy || !u.rows) return;
     busy = true;
     try {
-      const p = plan(made(u).rows, ctx(), u.picks),
+      const p = decide(u, made(u)),
         going = p.items.filter((it) => it.on);
       if (!going.length) return;
       // 取り消せるように、変える前の内容を控える
@@ -322,6 +336,11 @@ Object.assign(changed, {
   },
   'csv-link': (el) => {
     st().links.set(el.dataset.key, el.value);
+    render(true);
+  },
+  'csv-share': (el) => {
+    const { id, k } = el.dataset;
+    st().shares.set(id, { ...st().shares.get(id), [k]: el.value });
     render(true);
   },
   csv: onFiles(async (fs) => read(await Promise.all(fs.map(async (f) => ({ name: f.name, text: decode(await f.arrayBuffer()) }))))),

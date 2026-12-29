@@ -183,6 +183,7 @@ const ASSET_FACTS = {
     ['金額', yen(d.amount)],
     ['日付', d.date?.replace(/-/g, '/')],
     ['税金', d.tax ? yen(d.tax) : ''],
+    ['株数', d.type === 'shares' ? `+${d.qty.toLocaleString()}` : ''],
     ['残り', d.left !== undefined ? yen(d.left) : ''],
     ...partFacts(d),
   ],
@@ -192,7 +193,7 @@ const changeTitle = (kind, d) =>
     ? catNames(S.describe(d))
     : kind === 'asset'
       ? `${{ debt: '借金', deposit: formOf(d.form).name, stock: '株式' }[d.type]}: ${d.name}`
-      : `${{ more: '追加の借入', repay: '借金返済', pay: PAY, waive: '払わないことにした分', back: formOf(asset(d.assetId)?.form).backName, buy: '株式購入', sell: '株式売却', value: '時価', set: '実際の額に合わせた', refund: '立替が戻った' }[d.type]}${asset(d.assetId) ? `: ${asset(d.assetId).name}` : ''}`;
+      : `${{ more: '追加の借入', repay: '借金返済', pay: PAY, waive: '払わないことにした分', back: formOf(asset(d.assetId)?.form).backName, buy: '株式購入', sell: '株式売却', value: '時価', shares: d.why === 'split' ? '株式分割' : '移管', set: '実際の額に合わせた', refund: '立替が戻った' }[d.type]}${asset(d.assetId) ? `: ${asset(d.assetId).name}` : ''}`;
 
 Object.assign(sheets, {
   // 保存していない変更の一覧。確かめてから保存に進む

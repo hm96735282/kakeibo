@@ -2,12 +2,12 @@
 import * as L from './lib.js';
 import * as M from './money.js';
 import * as S from './store.js';
-import { asset, assetName, balances, duePays, itemOf, openItems, rate } from './assets.js';
+import { acctLabel, asset, assetName, balances, duePays, itemOf, openItems, rate } from './assets.js';
 import { byForm, dayName } from './balance.js';
 import { seenAssets } from './basis.js';
 import { h } from './html.js';
 import { signed, sum, today, yen } from './lib.js';
-import { ACCT, ALL_FORMS, FORMS, PAY, formOf } from './names.js';
+import { ALL_FORMS, FORMS, PAY, formOf } from './names.js';
 import { actions, sheets } from './registry.js';
 import { entries, entryRow } from './rows.js';
 import { openSheet, shell } from './sheet.js';
@@ -89,7 +89,7 @@ const DETAILS = {
       '株式・投資信託',
       h`${bigNum('資産に載せている額', balances().stock)}<div class="rows" style="margin-top:8px">${list.map((a) => {
         const i = itemOf(a.id);
-        return h`<button class="row stock" data-a="asset-edit" data-id="${a.id}"><span class="top"><b>${a.name}</b><span class="tagx">${ACCT[a.acct]}</span></span><span class="s">買った額 ${yen(i.cost)}</span>${
+        return h`<button class="row stock" data-a="asset-edit" data-id="${a.id}"><span class="top"><b>${a.name}</b><span class="tagx">${acctLabel(a)}</span></span><span class="s">買った額 ${yen(i.cost)}</span>${
           i.price
             ? tri([
                 [`${i.valued.endsWith('-12-31') ? `${i.valued.slice(0, 4)}年末` : ymd(i.valued)}の時価`, yen(i.price)],
