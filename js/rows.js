@@ -208,6 +208,7 @@ export function entries() {
       buy: ['📈', '株式購入'],
       sell: ['📈', '株式売却'],
       value: a?.type === 'deposit' ? [formOf(a.form).icon, priced(a) ? '時価' : '残りの額'] : ['📈', '時価'],
+      shares: ['📈', m.why === 'split' ? '株式分割' : '移管'],
       set: ['👛', '実際の額に合わせた'],
       refund: ['🏢', '以前の「立替の戻り」'],
     }[m.type];
@@ -236,7 +237,7 @@ export function entries() {
       icon: a?.loan ? '🎓' : ic,
       title: a?.loan ? `${loanName()}の${title}` : title,
       sub: [a && assetName(a), m.auto && '自動で記録', m.type === 'refund' && '収支に数えない', m.memo],
-      value: ((v) =>
+      value: m.type === 'shares' ? `+${m.qty.toLocaleString()}株` : ((v) =>
         ['repay', 'pay', 'buy'].includes(m.type) ? signed(-v) : ['more', 'back', 'sell'].includes(m.type) ? signed(v) : yen(v))(
         m.type === 'repay' && e?.paid !== undefined ? e.paid : m.amount,
       ),

@@ -45,8 +45,14 @@ export const SPLITS = { tx: byRecord(OUT), income: byRecord(IN) };
 const NAMES = { real: '実支出', ...Object.fromEntries([...OUT, ...IN]), ...SPLITS.tx, ...PAID };
 export const splitName = (v) => NAMES[v] || '';
 export const isPlain = (v) => v === 'real' || v === 'due';
-// 株式の口座
-export const ACCT = { nisa: 'NISA', tokutei: '特定口座' };
+// 株式の口座。nisa は、2023年までのNISAと、枠を分けずに入れた記録。2024年からのNISAは、枠ごとに分ける
+export const ACCT = { nisa: 'NISA', nisaG: 'NISA成長投資枠', nisaT: 'NISAつみたて投資枠', tokutei: '特定口座' };
+export const isNisa = (acct) => /^nisa/.test(acct || '');
+// 2023年までに買ったものだけなら、旧NISAと分かる
+export const acctName = (acct, lastBuy) => (acct === 'nisa' && lastBuy && lastBuy < '2024' ? '旧NISA' : ACCT[acct]);
+// CSVに書かれた口座の名前から探す
+export const ACCT_WORDS = { ...ACCT, old: '旧NISA', g: '成長投資枠', t: 'つみたて投資枠' };
+export const acctOfWord = (k) => ({ old: 'nisa', g: 'nisaG', t: 'nisaT' })[k] || k;
 
 // 現金収支で、実支出のカテゴリと並べて出すもの
 export const FLOWS = Object.fromEntries(

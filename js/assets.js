@@ -2,7 +2,7 @@
 import * as M from './money.js';
 import * as S from './store.js';
 import { sum, today } from './lib.js';
-import { ACCT } from './names.js';
+import { acctName } from './names.js';
 import { catNames, mlabel } from './ui.js';
 
 // 金額と日付を、支出・収入の入力と同じ欄で入れるもの
@@ -134,7 +134,17 @@ export function payNames(list) {
   return names.length > 3 ? `${names.slice(0, 3).join('、')}、ほか${names.length - 3}種類` : names.join('、');
 }
 export const FROM = { repay: 'debt', pay: 'due', waive: 'due', back: 'deposit', sell: 'stock' };
-export const assetName = (a) => (a.type === 'stock' ? `${a.name}（${ACCT[a.acct]}）` : a.name);
+// 銘柄ごとの、最後に買った日
+const lastBuys = () =>
+  S.memo('buys', () => {
+    const by = new Map();
+    for (const m of S.moves()) if (m.type === 'buy' && m.date > (by.get(m.assetId) || '')) by.set(m.assetId, m.date);
+    return by;
+  });
+// 口座の名前。2023年までに買ったものだけなら「旧NISA」と出す
+export const acctLabel = (a) =>
+  acctName(a.acct, lastBuys().get(a.id) || (a.opening && a.date));
+export const assetName = (a) => (a.type === 'stock' ? `${a.name}（${acctLabel(a)}）` : a.name);
 export const balances = () => S.money(today());
 export const itemOf = (id) => S.fullMoney(today()).items.get(id);
 export const openItems = (type) =>

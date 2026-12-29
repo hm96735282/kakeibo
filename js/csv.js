@@ -4,7 +4,7 @@
 // 前からある記録（手で入れたもの、以前の形のCSVで入れたもの）とは、区分・日付・金額で照らし合わせ、同じものがあれば本人が選ぶまで入れない
 import * as M from './money.js';
 import { FAR, isDate, nameKey, sum } from './lib.js';
-import { ACCT, formOf } from './names.js';
+import { ACCT, ACCT_WORDS, acctOfWord, formOf, isNisa } from './names.js';
 import { findPath } from './tags.js';
 
 export const COLS = ['日付', '区分', '金額', '名前', '相手', 'カテゴリ', '口座', '売った数', '売る前の数', 'メモ'];
@@ -66,8 +66,8 @@ export const KINDS = {
     name: '!銘柄',
     who: '購入先',
     acct: '!',
-    note: '投資信託も同じです。金額は、手数料も含めて払った額です。買い足しも1行ずつ書きます。',
-    eg: ['2024/01/10', 100000, 'みほん全世界株式', '', '', 'NISA'],
+    note: '口座は、NISA（2023年まで）、NISA成長投資枠、NISAつみたて投資枠、特定口座のどれかです。投資信託も同じです。金額は、手数料も含めて払った額です。買い足しも1行ずつ書きます。',
+    eg: ['2024/01/10', 100000, 'みほん全世界株式', '', '', 'NISA成長投資枠'],
   },
   実収入: {
     type: 'income',
@@ -119,21 +119,24 @@ export const KINDS = {
     side: 'income',
     name: '!銘柄',
     who: '',
-    acct: '両方で持っているときは必須',
+    acct: '2つ以上の口座で持っているときは必須',
     sold: '一部だけ売ったとき',
     held: '一部だけ売ったとき',
     note: '金額は、手数料を引いた、税金を引く前の額です。税金は税率から計算します。',
-    eg: ['2025/06/20', 60000, 'みほん全世界株式', '', '', 'NISA', 50, 100],
+    eg: ['2025/06/20', 60000, 'みほん全世界株式', '', '', 'NISA成長投資枠', 50, 100],
   },
   時価: {
     type: 'value',
     name: '!銘柄か債券の名前',
     who: '',
-    acct: '両方で持っているときは必須',
+    acct: '2つ以上の口座で持っているときは必須',
     note: 'その日の評価額の合計です。好きな日付で、何回でも書けます。前の時価（なければ買った額）との差が、その日の損益になります。',
-    eg: ['2024/09/30', 115000, 'みほん全世界株式', '', '', 'NISA'],
+    eg: ['2024/09/30', 115000, 'みほん全世界株式', '', '', 'NISA成長投資枠'],
   },
 };
+// 楽天証券の報告書だけから作る、株数だけが増える行。ひな形には出さない
+const SHARES = { type: 'shares' };
+const defOf = (kind) => KINDS[kind] || SHARES;
 const kindOf = (t) => Object.keys(KINDS).find((k) => same(k, t));
 export const need = (k, col) => {
   const v = KINDS[k][col];
@@ -303,8 +306,8 @@ function readRow(raw) {
       .map((x) => x.trim())
       .filter(Boolean);
   if (raw.acct && need(kind, 'acct')) {
-    v.acct = Object.keys(ACCT).find((k) => same(ACCT[k], raw.acct));
-    if (!v.acct) why.push(`口座「${raw.acct}」は使えません。「NISA」か「特定口座」にしてください`);
+    v.acct = acctOfWord(Object.keys(ACCT_WORDS).find((k) => same(ACCT_WORDS[k], raw.acct)));
+    if (!v.acct) why.push(`口座「${raw.acct}」は使えません。使えるのは、${Object.values(ACCT).join('、')}です`);
   }
   if (K.type === 'sell' && (raw.sold || raw.held)) {
     v.sold = readNum(raw.sold);
@@ -401,7 +404,7 @@ export const listText = (ctx) =>
       .map((k) => [slash(k.date), k.kind, k.amount, k.name, k.who, k.cat, k.acct, k.sold, k.held, k.memo]),
   ]);
 
-const ORDER = { debt: 0, lend: 0, buy: 0, tx: 1, income: 1, pay: 2, repay: 2, back: 2, sell: 2, value: 3 };
+const ORDER = { debt: 0, lend: 0, buy: 0, tx: 1, income: 1, shares: 1, pay: 2, repay: 2, back: 2, sell: 2, value: 3 };
 // 取引と、手で入れた記録の日付のずれ。約定日と受渡日のどちらで入れていても見つかるように、近いほうで数える
 export const gapDays = (date, v) =>
   Math.min(...[v.date, v.trade].filter(Boolean).map((d) => Math.abs(Date.parse(d) - Date.parse(date)) / 864e5));
@@ -425,7 +428,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
   for (const it of ok)
     if (it.v.date < ctx.start.date) fail(it, `${slash(ctx.start.date)}より前の日付は入れられません`);
     else if (banned.has(it.line)) fail(it, banned.get(it.line));
-    else if (KINDS[it.kind].type === 'value' && it.v.date > ctx.today) fail(it, '今日より後の時価は入れられません');
+    else if (defOf(it.kind).type === 'value' && it.v.date > ctx.today) fail(it, '今日より後の時価は入れられません');
   // 収入の、家計簿にないカテゴリは、取り込むときに足す
   const incomes = ok.filter((it) => !it.st && it.kind === '実収入' && !it.v.leaf),
     paths = [...new Map(incomes.map((it) => [nameKey(it.v.cat.join('>')), it.v.cat])).entries()],
@@ -534,7 +537,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
   const going = ok
     .filter((it) => !it.st)
     .sort((a, b) =>
-      a.v.date !== b.v.date ? (a.v.date < b.v.date ? -1 : 1) : ORDER[KINDS[a.kind].type] - ORDER[KINDS[b.kind].type] || a.line - b.line,
+      a.v.date !== b.v.date ? (a.v.date < b.v.date ? -1 : 1) : ORDER[defOf(a.kind).type] - ORDER[defOf(b.kind).type] || a.line - b.line,
     );
   let tick = ctx.now || 0;
   const make = (it, id, kind, data) => {
@@ -568,7 +571,9 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
     if (it.v.deal && !by.length) {
       fail(
         it,
-        'この銘柄を買った記録がありません。買った月の報告書も一緒に選ぶか、「入力」の「株式購入」で記録してから、読み込んでください',
+        it.v.bond
+          ? 'この債券を買った記録がありません。買った月の報告書も一緒に選ぶか、「入力」の「債券購入」で、報告書と同じ名前で記録してから、読み込んでください'
+          : 'この銘柄を買った記録がありません。買った月の報告書も一緒に選ぶか、「入力」の「株式購入」で記録してから、読み込んでください',
       );
       return null;
     }
@@ -589,7 +594,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
       fail(
         it,
         left.every((a) => a.type === 'stock')
-          ? 'NISAと特定口座の両方にあります。口座を書いてください'
+          ? '2つ以上の口座にあります。口座（NISA成長投資枠、特定口座など）を書いてください'
           : `「${n}」という${word}が${left.length}件あります。名前を「${left[0].name}（${month(left[0].date)}）」のように書いて区別してください`,
       );
       return null;
@@ -599,7 +604,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
   for (const it of going) {
     if (!it.on) continue;
     const { v, id } = it,
-      K = KINDS[it.kind],
+      K = defOf(it.kind),
       base = { date: v.date, amount: v.amount },
       memo = v.memo || '',
       extra = { ...(v.who && { place: v.who }), ...(memo && { memo }) };
@@ -699,6 +704,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
         ...base,
         due: (!old?.deleted && old?.data.due) || null,
         ...extra,
+        ...(v.broker && { broker: true }),
       });
       it.to = id;
     } else if (K.type === 'buy') {
@@ -710,7 +716,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
         make(it, a.id, 'asset', { type: 'stock', name: v.name, acct: v.acct, date: v.date });
         it.info = [it.info, '新しい銘柄'].filter(Boolean).join('・');
       }
-      make(it, id, 'move', { type: 'buy', assetId: a.id, ...base, ...(v.qty && { qty: v.qty }), ...extra });
+      make(it, id, 'move', { type: 'buy', assetId: a.id, ...base, ...(v.qty && { qty: v.qty }), ...(v.since && { since: v.since }), ...extra });
       it.to = a.id;
     } else {
       const list =
@@ -724,7 +730,7 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
                     ? a.type === 'deposit' && a.form === K.form
                     : (a.type === 'stock' ||
                         (K.type === 'value' && a.type === 'deposit' && a.form !== '定期預金' && a.form !== '人に貸したお金')) &&
-                      (!v.acct || a.acct === v.acct),
+                      (!v.acct || a.acct === v.acct || (!v.deal && v.acct === 'nisa' && isNisa(a.acct))),
               )
               .map((a) => (a.type === 'stock' ? { ...a, date: ctx.start.date } : a));
       if (K.type === 'value') {
@@ -767,12 +773,14 @@ export function plan(rows, ctx, picks = new Map(), banned = new Map()) {
         if (own && it.recs) it.recs.at(-1).was = true;
         continue;
       }
-      const hit = target(it, list, { pay: '未払い', repay: '借金', sell: '購入の記録' }[K.type] || formOf(K.form).outName);
+      const hit = target(it, list, { pay: '未払い', repay: '借金', sell: '購入の記録', shares: '購入の記録' }[K.type] || formOf(K.form).outName);
       if (!hit) continue;
       const { a, x } = hit;
       it.to = a.id;
       it.name = label(a);
-      if (K.type === 'sell') {
+      if (K.type === 'shares') {
+        make(it, id, 'move', { type: 'shares', assetId: a.id, ...base, qty: v.qty, why: v.why });
+      } else if (K.type === 'sell') {
         const q = v.held ? v.sold / v.held : 1,
           tax = M.taxOn(a.acct, v.amount - x.cost * q, ctx.rate),
           old = ctx.record(id),
