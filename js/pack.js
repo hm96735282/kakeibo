@@ -56,6 +56,15 @@ export const newerRecords = (incoming, current) =>
     return !c || r.updatedAt > c.updatedAt;
   });
 
+// ファイルには残っていて、今の端末では消したことになっている記録。消したほうが新しいので、読み込むだけでは戻らない
+export const goneRecords = (incoming, current) =>
+  incoming.filter((r) => {
+    const c = current.get(r.id);
+    return !r.deleted && !!c?.deleted && r.updatedAt <= c.updatedAt;
+  });
+// 収支や資産の記録か。カテゴリや設定は数えない
+export const isEntry = (r) => !r.deleted && ['tx', 'income', 'asset', 'move'].includes(r.kind);
+
 // 今の内容(current)を、ファイルの内容(then)に戻すのに必要な変更
 export function rollbackChanges(then, current) {
   const ids = new Set(then.map((r) => r.id)),
