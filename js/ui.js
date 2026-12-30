@@ -12,6 +12,7 @@ export const firstMonth = () => (S.setting('yearType', 'calendar') === 'fiscal' 
 export const yearName = (y) => `${y}年${firstMonth() === 1 ? '' : '度'}`;
 export const curPeriod = () => L.periodOf(today());
 export const ui = {
+  homeSide: 'out', // ホームで収支を表示するときの、カテゴリの表示（in か out）
   refund: '',
   mark: '',
   trendMark: '',

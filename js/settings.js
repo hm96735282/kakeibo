@@ -2,9 +2,16 @@
 import * as L from './lib.js';
 import * as S from './store.js';
 import { h } from './html.js';
+import { homeShow } from './basis.js';
 import { actions, changed, views } from './registry.js';
 import { render } from './screen.js';
 import { choices, firstMonth, head, icon, toast, ui } from './ui.js';
+
+const HOME_NOTE = {
+  in: '今月の収入の合計と、収入のカテゴリごとの金額を表示します。',
+  out: '今月の支出の合計と、支出のカテゴリごとの金額を表示します。',
+  pl: '今月の収支と、カテゴリごとの金額を表示します。カテゴリは、ホームのボタンで収入と支出を切り替えられます。',
+};
 
 Object.assign(views, {
   settings() {
@@ -18,6 +25,15 @@ Object.assign(views, {
       ].map(
         ([v, l]) => h`<option value="${v}" ${(firstMonth() === 4) === (v === 'fiscal') && 'selected'}>${l}</option>`,
       )}</select></label></div></section>
+      <section class="card"><h2>ホームの表示</h2><p class="sub" style="margin:6px 0 12px">ホームに、今月の何を表示するかを選びます。</p><div class="seg" role="group" aria-label="ホームの表示" style="margin-bottom:10px">${choices(
+        'home-show',
+        [
+          ['in', '収入'],
+          ['out', '支出'],
+          ['pl', '収支'],
+        ],
+        homeShow(),
+      )}</div><p class="sub">${HOME_NOTE[homeShow()]}</p></section>
       <section class="card"><h2>立替払い</h2><p class="sub" style="margin:6px 0 12px">会社などからあとで戻る支出を、どう計算するかを選びます。</p><div class="seg" role="group" aria-label="立替払い" style="margin-bottom:10px">${choices(
         'lent-cash',
         [
@@ -54,6 +70,10 @@ Object.assign(actions, {
   },
   'gift-out': async (d) => {
     await S.setSetting('giftOut', !!d.v);
+    render(true);
+  },
+  'home-show': async (d) => {
+    await S.setSetting('home', d.v);
     render(true);
   },
   'lent-cash': async (d) => {

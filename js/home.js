@@ -4,8 +4,8 @@ import * as M from './money.js';
 import * as S from './store.js';
 import { catDonut, legendRows } from './analysis.js';
 import { balances, itemOf, openItems } from './assets.js';
-import { hero, result } from './balance.js';
-import { flows, groupSum, outName, seenAssets, seenIncomes, spent, unseen, viewSeg } from './basis.js';
+import { hero, result, unpaidNote } from './balance.js';
+import { cashView, earnings, flows, groupSum, homeShow, inName, outName, seenAssets, seenIncomes, spent, unseen, viewSeg } from './basis.js';
 import { h } from './html.js';
 import { signed, sum, today, yen } from './lib.js';
 import { fuelNotice, isOldSet, loanNotices, slipPays, tripNotice } from './once.js';
@@ -16,7 +16,7 @@ import { render, toastUndo } from './screen.js';
 import { openSheet } from './sheet.js';
 import { blankTx } from './spend.js';
 import { EXPORT_NOTE, FREQ, exportDue } from './transfer.js';
-import { catIcon, curPeriod, fulldate, head, mlabel, nbtn, notice, ui } from './ui.js';
+import { catIcon, curPeriod, fulldate, head, mlabel, nbtn, notice, seg, ui } from './ui.js';
 
 // 新しい順に8件。最後の日は、途中で切らずにその日の分をすべて出す
 function latest(end) {
@@ -147,18 +147,41 @@ function planCard() {
     : '';
 }
 
+// 今月の収入か支出の、カテゴリごとの円グラフと金額。tabs は、収支のときに収入と支出を切り替えるボタン
+function catCard(side, month, tx, tabs) {
+  const name = side === 'in' ? inName() : outName(),
+    cats = groupSum(tx, (t) => t.categoryId);
+  return h`<section class="card"><header><h2>${month}の${name}</h2><button class="link" data-a="an-cat" data-side="${side}" data-id="" aria-label="${name}の分析">分析</button></header>${tabs}${cats.length ? h`${catDonut(cats, name, spent(tx))}<div class="legend-rows">${legendRows(cats, side)}</div>` : h`<p class="sub">今月の${name}はまだありません。</p>`}</section>`;
+}
+// 収入か支出だけを表示するときの、今月の合計。すぐ下の円グラフと同じ額にする
+const sumCard = (name, tx, note) =>
+  h`<section class="card hero"><p class="sub">${name}</p><p class="big num">${yen(spent(tx))}</p>${note}</section>`;
+
 Object.assign(views, {
   home() {
     // ホームはいつも今月を表示する。月を選ぶのは履歴と分析
     const now = curPeriod(),
       range = L.periodRange(now),
       recent = latest(range.end),
-      tx = flows(L.inRange(S.txs(), range), range),
-      s = spent(tx);
-    const cats = groupSum(tx, (t) => t.categoryId);
+      show = homeShow(),
+      month = `${Number(now.slice(5))}月`,
+      side = show === 'pl' ? ui.homeSide : show,
+      tx = side === 'in' ? L.inRange(earnings(), range) : flows(L.inRange(S.txs(), range), range);
+    const top =
+      show === 'pl'
+        ? hero(mlabel(now), result(range), range)
+        : side === 'in'
+          ? sumCard(`${mlabel(now)}の${inName()}`, tx)
+          : sumCard(`${mlabel(now)}の${outName()}`, tx, cashView() && unpaidNote(result(range)));
+    const tabs =
+      show === 'pl' &&
+      seg('homeSide', side, [
+        ['in', '収入'],
+        ['out', '支出'],
+      ]);
     return h`${head('ホーム')}${notices()}${viewSeg()}<div class="grid2"><div>
-      ${hero(mlabel(now), result(range), range)}
-      <section class="card"><header><h2>${Number(now.slice(5))}月の${outName()}</h2><button class="link" data-a="home-go" data-v="analysis">分析</button></header>${cats.length ? h`${catDonut(cats, outName(), s)}<div class="legend-rows">${legendRows(cats)}</div>` : h`<p class="sub">今月の${outName()}はまだありません。</p>`}</section>
+      ${top}
+      ${catCard(side, month, tx, tabs)}
       </div><div>${worthCard()}${planCard()}
       <section class="card"><header><h2>最近の記録</h2><button class="link" data-a="home-go" data-v="history">履歴</button></header>${recent.length ? h`${byDay(recent).map(([d, ts]) => h`<div class="day in"><span>${fulldate(d)}</span><span class="sub num">${inOut(ts)}</span></div><div class="rows">${ts.map((t) => anyRow(t))}</div>`)}` : h`<div class="empty"><p>まだ記録がありません。</p><p style="margin-top:12px"><button class="btn pri" data-a="add">最初の記録を入力する</button></p></div>`}</section>
       </div></div>`;
