@@ -73,12 +73,13 @@ export const earnings = () =>
     ];
   });
 // 見方の切り替え。いまどちらで見ているかが、いつも分かるように、どの画面でも上に出す
-export const viewSeg = () =>
+// word は、ホームで収入か支出だけを表示するときの名前（現金支出・実支出など）
+export const viewSeg = (word = '収支') =>
   h`<div class="seg view-seg" role="group" aria-label="見方">${choices(
     'basis',
     [
-      ['cash', '現金収支'],
-      ['net', '実収支'],
+      ['cash', `現金${word}`],
+      ['net', `実${word}`],
     ],
     ui.basis || 'cash',
   )}</div>`;
