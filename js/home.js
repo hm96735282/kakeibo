@@ -182,9 +182,9 @@ Object.assign(views, {
     return h`${head('ホーム')}${notices()}${viewSeg()}<div class="grid2"><div>
       ${top}
       ${catCard(side, month, tx, tabs)}
-      </div><div>${worthCard()}${planCard()}
+      </div><div>${planCard()}
       <section class="card"><header><h2>最近の記録</h2><button class="link" data-a="home-go" data-v="history">履歴</button></header>${recent.length ? h`${byDay(recent).map(([d, ts]) => h`<div class="day in"><span>${fulldate(d)}</span><span class="sub num">${inOut(ts)}</span></div><div class="rows">${ts.map((t) => anyRow(t))}</div>`)}` : h`<div class="empty"><p>まだ記録がありません。</p><p style="margin-top:12px"><button class="btn pri" data-a="add">最初の記録を入力する</button></p></div>`}</section>
-      </div></div>`;
+      ${worthCard()}</div></div>`;
   },
 });
 
