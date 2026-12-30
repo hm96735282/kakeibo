@@ -1,7 +1,7 @@
 // 繰り返しと、毎月の入力のリマインド
 import * as L from './lib.js';
 import * as S from './store.js';
-import { amountBox, baseOf, catMarks, common, memoInput, padKeys } from './fields.js';
+import { amountBox, baseOf, catMarks, common, markPicker, memoInput, padKeys } from './fields.js';
 import { h, raw } from './html.js';
 import { today, yen } from './lib.js';
 import { actions, sheets, submits, views } from './registry.js';
@@ -56,7 +56,7 @@ Object.assign(sheets, {
       )}
       ${f.freq === 'yearly' ? field('月', h`<select data-f="month">${Array.from({ length: 12 }, (_, i) => h`<option value="${i + 1}" ${Number(f.month) === i + 1 && 'selected'}>${i + 1}月</option>`)}</select>`) : ''}
       ${f.freq === 'weekly' ? field('曜日', h`<select data-f="weekday"><option value="${WEEKDAYS}" ${f.weekday === WEEKDAYS && 'selected'}>月曜〜金曜</option>${[...'日月火水木金土'].map((w, i) => h`<option value="${i}" ${Number(f.weekday) === i && 'selected'}>${w}曜日</option>`)}</select>`) : field('日', h`<select data-f="day">${Array.from({ length: 31 }, (_, i) => h`<option value="${i + 1}" ${Number(f.day) === i + 1 && 'selected'}>${i === 30 ? '末日' : `${i + 1}日`}</option>`)}</select>`)}
-      ${field('開始日', h`<input type="date" data-f="start" value="${f.start}">`)}${field('終了日', h`<input type="date" data-f="end" value="${f.end || ''}">`)}${common(f)}${field('メモ', memoInput(f.memo))}
+      ${field('開始日', h`<input type="date" data-f="start" value="${f.start}">`)}${field('終了日', h`<input type="date" data-f="end" value="${f.end || ''}">`)}${common(f)}${field('メモ', memoInput(f.memo))}${markPicker(f)}
       ${field('自動記録', h`<span style="display:flex;align-items:center;gap:10px"><input type="checkbox" data-f="active" ${f.active && 'checked'}>有効にする</span>`)}<p class="sub" style="margin-top:10px">開始日が過去のときは、今日までの分もまとめて記録します。変更はこれから記録する分に反映されます。</p>`,
       f.pad ? padKeys() : f.id && h`<div class="sh-foot"><button class="btn danger" data-a="del-rec">削除</button></div>`,
     );
@@ -70,7 +70,7 @@ Object.assign(sheets, {
       f.id ? 'リマインドを編集' : 'リマインドを追加',
       h`${field('名前', h`<input data-f="name" value="${f.name}" placeholder="例: 電気料金" autocomplete="off" ${f.id ? '' : raw('autofocus')}>`)}
       ${field('毎月の日', h`<select data-f="day">${Array.from({ length: 31 }, (_, i) => option(String(i + 1), i === 30 ? '末日' : `${i + 1}日`, String(f.day)))}</select>`)}
-      ${field('いつから', h`<select data-f="start">${starts.map((ym) => option(ym, `${mlabel(ym)}分から${ym === cur ? '（今月）' : ym === next ? '（来月）' : ''}`, f.start))}</select>`)}${common(f)}
+      ${field('いつから', h`<select data-f="start">${starts.map((ym) => option(ym, `${mlabel(ym)}分から${ym === cur ? '（今月）' : ym === next ? '（来月）' : ''}`, f.start))}</select>`)}${common(f)}${markPicker(f)}
       ${field('知らせる', h`<span style="display:flex;align-items:center;gap:10px"><input type="checkbox" data-f="active" ${f.active && 'checked'}>有効にする</span>`)}
       <p class="sub" style="margin-top:10px">その日が来ると、金額を入力するまでホームに表示します。ここで選んだカテゴリやお店は、入力画面にはじめから入ります。</p>`,
       f.id &&

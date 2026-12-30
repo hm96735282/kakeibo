@@ -1,7 +1,7 @@
 // 区分（実支出、借金返済、立替払いなど）の名前と、選ぶ欄
 import * as S from './store.js';
 import { duePays, isMoreBond, isOut, swapOf } from './assets.js';
-import { touch } from './dom.js';
+import { $, sheet, touch } from './dom.js';
 import { h } from './html.js';
 import { incomeForm, toLoan } from './income.js';
 import { blank, keepText, keepTx, overForm } from './moves.js';
@@ -112,7 +112,9 @@ Object.assign(actions, {
     }
     if (f.kind !== 'mv') {
       Object.assign(f, mark, { pad: false });
-      return drawSheet();
+      drawSheet();
+      // 区分はいちばん下にあるので、その下に出る説明が隠れないようにする
+      return $('.split-pick ~ .sub', sheet)?.scrollIntoView({ block: 'nearest' });
     }
     openSheet({
       ...(from || (side === 'tx' ? blankTx() : incomeForm())),

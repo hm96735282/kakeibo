@@ -198,7 +198,7 @@ const borrowForm = (f) =>
 const WHERE = { repay: '返済先', pay: '支払先', lend: '預け先', buy: '購入先' };
 const shared = (f) =>
   isOut(f)
-    ? h`<button class="field fold" data-a="mv-set" data-k="catOpen" data-v="${f.catOpen ? '' : '1'}" aria-expanded="${String(!!f.catOpen)}"><span>カテゴリ</span><span>${f.categoryId ? catName(tagsOf(f)) : f.mt === 'pay' ? '自動（未払いと同じ）' : '任意（探すときに使います）'}<i>${f.catOpen ? '閉じる' : '選ぶ'}</i></span></button>${f.catOpen ? h`${catPicker(f)}${markPicker(f)}` : ''}${goods(f, WHERE[f.mt])}${field('メモ', memoInput(f.memo || ''))}`
+    ? h`<button class="field fold" data-a="mv-set" data-k="catOpen" data-v="${f.catOpen ? '' : '1'}" aria-expanded="${String(!!f.catOpen)}"><span>カテゴリ</span><span>${f.categoryId ? catName(tagsOf(f)) : f.mt === 'pay' ? '自動（未払いと同じ）' : '任意（探すときに使います）'}<i>${f.catOpen ? '閉じる' : '選ぶ'}</i></span></button>${f.catOpen ? catPicker(f) : ''}${goods(f, WHERE[f.mt])}${field('メモ', memoInput(f.memo || ''))}${f.catOpen ? markPicker(f) : ''}`
     : '';
 const openForm = (f) => openItems('deposit').filter((a) => formOf(a.form) === formOf(f.form));
 const debtRow = (f) => (a) =>
@@ -428,13 +428,13 @@ Object.assign(sheets, {
       can = f.id || !from || f.mt === 'pay' || openItems(from).length,
       two = f.expr !== undefined;
     autoTax(f);
-    // 金額、日付、区分の位置は、支出や収入の入力と同じにする
+    // 金額、日付と、いちばん下の区分の位置は、支出や収入の入力と同じにする
     const top =
       two &&
-      h`${f.id || swap ? '' : kindSeg(formSide(f))}${amountBox(f)}${dateField(f, 'date', f.opening ? '登録した日' : '日付')}${f.id && !isOut(f) ? '' : splitPick(f)}`;
+      h`${f.id || swap ? '' : kindSeg(formSide(f))}${amountBox(f)}${dateField(f, 'date', f.opening ? '登録した日' : '日付')}`;
     return shell(
       mvTitle(f),
-      h`${top}${swap ? note(`保存すると、開いた記録を「${splitName(splitOf(f))}」に変えます。${/lent|due/.test(splitOf({ ...originOf(f).data, kind: 'tx' })) ? '' : '預金・現金は変わりません。'}`) : ''}${MOVES[f.mt](f)}`,
+      h`${top}${swap ? note(`保存すると、開いた記録を「${splitName(splitOf(f))}」に変えます。${/lent|due/.test(splitOf({ ...originOf(f).data, kind: 'tx' })) ? '' : '預金・現金は変わりません。'}`) : ''}${MOVES[f.mt](f)}${two && (!f.id || isOut(f)) ? splitPick(f) : ''}`,
       f.pad ? padKeys() : can ? foot(f) : '',
       can ? '保存' : '',
     );

@@ -3,7 +3,7 @@ import * as L from './lib.js';
 import * as S from './store.js';
 import { duePays, dueTrail, toTx } from './assets.js';
 import { touch } from './dom.js';
-import { amountBox, baseOf, brokerOf, brokerPick, common, dateInput, entered, inputDate, memoInput, padKeys } from './fields.js';
+import { amountBox, baseOf, brokerOf, brokerPick, common, dateInput, entered, inputDate, markPicker, memoInput, padKeys } from './fields.js';
 import { onlyIn } from './history.js';
 import { h } from './html.js';
 import { kindSeg, splitPick } from './kinds.js';
@@ -65,8 +65,8 @@ Object.assign(sheets, {
   tx(f) {
     return shell(
       f.title || (f.id || f.over ? '記録を編集' : '入力'),
-      h`${f.id || f.newId || f.over ? '' : kindSeg('tx')}${amountBox(f)}${dateInput(f)}${splitPick(f)}${common(f)}${taxBack(f)}${brokerPick(f)}
-      ${field('メモ', memoInput(f.memo))}`,
+      h`${f.id || f.newId || f.over ? '' : kindSeg('tx')}${amountBox(f)}${dateInput(f)}${common(f)}${field('メモ', memoInput(f.memo))}
+      ${taxBack(f)}${brokerPick(f)}${markPicker(f)}${splitPick(f)}`,
       f.pad
         ? padKeys()
         : h`<div class="sh-foot">${f.id ? h`<button class="btn danger" data-a="del-tx">削除</button><button class="btn" data-a="dup-tx">複製</button>` : f.newId || f.over ? '' : h`<button class="btn" data-a="submit" data-next="1">保存して続ける</button>`}<button class="btn pri" data-a="submit">保存</button></div>`,
