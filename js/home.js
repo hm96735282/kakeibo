@@ -153,6 +153,7 @@ function catCard(side, month, tx, tabs) {
     cats = groupSum(tx, (t) => t.categoryId);
   return h`<section class="card"><header><h2>${month}の${name}</h2><button class="link" data-a="an-cat" data-side="${side}" data-id="" aria-label="${name}の分析">分析</button></header>${tabs}${cats.length ? h`${catDonut(cats, name, spent(tx))}<div class="legend-rows">${legendRows(cats, side)}</div>` : h`<p class="sub">今月の${name}はまだありません。</p>`}</section>`;
 }
+const WORD = { in: '収入', out: '支出', pl: '収支' };
 // 収入か支出だけを表示するときの、今月の合計。すぐ下の円グラフと同じ額にする
 const sumCard = (name, tx, note) =>
   h`<section class="card hero"><p class="sub">${name}</p><p class="big num">${yen(spent(tx))}</p>${note}</section>`;
@@ -170,16 +171,18 @@ Object.assign(views, {
     const top =
       show === 'pl'
         ? hero(mlabel(now), result(range), range)
-        : side === 'in'
-          ? sumCard(`${mlabel(now)}の${inName()}`, tx)
-          : sumCard(`${mlabel(now)}の${outName()}`, tx, cashView() && unpaidNote(result(range)));
+        : sumCard(
+            `${mlabel(now)}の${cashView() ? '現金' : '実'}${WORD[show]}`,
+            tx,
+            side === 'out' && cashView() && unpaidNote(result(range)),
+          );
     const tabs =
       show === 'pl' &&
       seg('homeSide', side, [
         ['in', '収入'],
         ['out', '支出'],
       ]);
-    return h`${head('ホーム')}${notices()}${viewSeg()}<div class="grid2"><div>
+    return h`${head('ホーム')}${notices()}${viewSeg(WORD[show])}<div class="grid2"><div>
       ${top}
       ${catCard(side, month, tx, tabs)}
       </div><div>${planCard()}
