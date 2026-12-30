@@ -3,8 +3,8 @@ import { upgrade } from './legacy.js';
 import { sameData } from './lib.js';
 
 // ---------- 未保存の変更 ----------
-// 数え方や見せ方を切り替えるだけの設定（立替払い、仕送り、証券会社との取引、年の区切り）。記録は変わらないので、未保存の変更に数えない。ファイルにはこれまでどおり入れる
-const VIEW_ONLY = new Set(['setting-lentCash', 'setting-giftOut', 'setting-brokerOut', 'setting-yearType']);
+// 数え方や見せ方を切り替えるだけの設定（立替払い、仕送り、証券会社との取引、年の区切り、ホームの表示）。記録は変わらないので、未保存の変更に数えない。ファイルにはこれまでどおり入れる
+const VIEW_ONLY = new Set(['setting-lentCash', 'setting-giftOut', 'setting-brokerOut', 'setting-yearType', 'setting-home']);
 export const isUnsaved = (r) => !!r.dirty && !VIEW_ONLY.has(r.id);
 // add: 追加, edit: 変更, del: 削除, same: 変えたあとで元に戻したもの。
 // base は最後に保存したときの内容。この仕組みより前の変更には base がないので、作った日時から追加か変更かを決める

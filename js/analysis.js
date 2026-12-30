@@ -53,12 +53,12 @@ export function catDonut(gs, label, total) {
   });
   return donut(parts, pos, label, yen(total));
 }
-// 円グラフの凡例。押すとそのカテゴリの分析を開く
-export function legendRows(gs) {
+// 円グラフの凡例。押すとそのカテゴリの分析を開く。side は支出（out）か収入（in）
+export function legendRows(gs, side) {
   const pos = L.positiveSum(gs);
   return h`${gs.map((g) => {
     const c = catOf(g.key);
-    return h`<button class="row" data-a="an-cat" data-id="${g.key}"><i class="sw" style="--c:${color(c)}"></i><span class="mid"><span class="t">${c?.icon || '❔'} ${c?.name || '未分類'}</span></span><span class="amt num">${yen(g.sum)}<small>${pctText(g.sum, pos)}</small></span></button>`;
+    return h`<button class="row" data-a="an-cat" data-side="${side}" data-id="${g.key}"><i class="sw" style="--c:${color(c)}"></i><span class="mid"><span class="t">${c?.icon || '❔'} ${c?.name || '未分類'}</span></span><span class="amt num">${yen(g.sum)}<small>${pctText(g.sum, pos)}</small></span></button>`;
   })}`;
 }
 // せまい画面では、下のメニューの「収支」から支出の分析へ移る
@@ -351,7 +351,7 @@ Object.assign(actions, {
     ui.anGenre = null;
     ui.an = 'cat';
     if (route() !== 'analysis') {
-      ui.side = 'out';
+      Object.assign(ui, { side: d.side || 'out', anPayer: '', anAbout: '' });
       ui.span = 'month';
       toNow();
     }

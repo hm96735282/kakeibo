@@ -23,6 +23,8 @@ export const counts = (t) =>
 const counted = (tx) => tx.filter(counts).map((t) => (t.entry ? { ...t, excluded: false } : t));
 export const spent = (tx) => L.spent(counted(tx));
 export const groupSum = (tx, key) => L.groupSum(counted(tx), key);
+// ホームに出すもの。収入（in）、支出（out）、収支（pl。初めの設定）
+export const homeShow = () => (['in', 'out'].includes(S.setting('home')) ? S.setting('home') : 'pl');
 export const inName = () => (cashView() ? '収入' : '実収入');
 export const outName = () => (cashView() ? '支出' : '実支出');
 const flowId = (t) => (t.entry ? `x-${t.split}` : 'x-flow');

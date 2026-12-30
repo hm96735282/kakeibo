@@ -84,7 +84,7 @@ const netRows = (p) =>
   h`${textLine('実収入 − 実支出', signed(p.real))}${p.gain ? textLine('値動きなど', signed(p.gain), S.brokerOut() ? '払わないことにした分など' : '株式の値動きや、払わないことにした分など') : ''}${p.marked ? textLine('実収支に入れない記録', signed(p.marked), '相手の資産や借金を登録していないので、純資産も増減します') : ''}${p.adj ? textLine('実際の額に合わせた分', signed(p.adj), '記録し忘れなど') : ''}${p.open ? textLine('前からある資産と借金の登録', signed(p.open)) : ''}`;
 const cashRows = (p) =>
   h`${textLine('実収入 − 実支出', signed(p.real))}${p.ins.map((e) => textLine(e.name, signed(e.v)))}${p.outs.map((e) => textLine(e.name, signed(-e.v)))}${p.rest.map((e) => textLine(e.name, signed(e.v)))}`;
-const unpaidNote = (p) =>
+export const unpaidNote = (p) =>
   p.unpaid ? h`<p class="sub num" style="margin-top:8px">このほかに、未払いの支出 ${yen(p.unpaid)}。預金・現金は減っていません。</p>` : '';
 // 収入の記録がない期間は、赤字とは表示せず、支出だけを出す
 // 収入がないときは、支出の合計だけを出す
