@@ -1,4 +1,4 @@
-// 入力画面の欄（金額、日付、カテゴリ、集計タグ、お店、メモ）
+// 入力画面の欄（金額、日付、カテゴリ、お店、メモ、集計タグ）
 import * as L from './lib.js';
 import * as S from './store.js';
 import { isOut } from './assets.js';
@@ -64,8 +64,8 @@ export const markPicker = (f) => {
 };
 export const goods = (f, where = 'お店') =>
   h`${field(where, h`<input data-f="place" value="${f.place || ''}" list="places" placeholder="任意" autocomplete="off"><datalist id="places">${recent('place').map((p) => h`<option value="${p}">`)}</datalist>`)}${field('品目', h`<input data-f="item" value="${f.item || ''}" list="items" placeholder="任意" autocomplete="off"><datalist id="items">${recent('item').map((p) => h`<option value="${p}">`)}</datalist>`)}`;
-export const common = (f) => h`${catPicker(f)}${markPicker(f)}
-  ${goods(f)}`;
+// 入力画面の並び（金額、日付のあと）。ふだん触らない集計タグはメモの下、区分はさらに下（いちばん下）に置く
+export const common = (f) => h`${catPicker(f)}${goods(f)}`;
 export const LEVEL = ['', '大カテゴリ', '中カテゴリ', '小カテゴリ'];
 export const KEYS = ['', 'categoryId', 'genreId', 'subId'];
 // 新しい入力の最初の日付。直前に入力した記録の日付から始める。保存はしないので、開き直した1回目は今日になる

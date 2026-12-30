@@ -15,6 +15,9 @@ export function openSheet(f) {
   autoRefund(f);
   drawSheet();
   if (!sheet.open) sheet.showModal();
+  // 開いた直後に、ブラウザが先頭の「閉じる」を選んで枠を付けるのを防ぐ
+  sheet.tabIndex = -1;
+  sheet.focus({ preventScroll: true });
   fitMemo();
   $('.sh-body', sheet).scrollTop = 0;
   if (!touch) $('[autofocus]', sheet)?.focus();
